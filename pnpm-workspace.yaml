@@ -1,0 +1,6 @@
+packages:
+  - "apps/*"
+  - "packages/*"
+# esbuild works without its install script, which only makes its command start faster.
+allowBuilds:
+  esbuild: false

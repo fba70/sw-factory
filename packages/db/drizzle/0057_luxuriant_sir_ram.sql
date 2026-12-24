@@ -1,0 +1,2 @@
+ALTER TABLE "settings" ADD COLUMN "compute_usd_per_hour" double precision DEFAULT 0.158 NOT NULL;--> statement-breakpoint
+ALTER TABLE "settings" ADD CONSTRAINT "settings_compute_rate" CHECK ("settings"."compute_usd_per_hour" >= 0);

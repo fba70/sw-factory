@@ -1,0 +1,60 @@
+"use client";
+
+import { GitPullRequestIcon } from "lucide-react";
+import { StageBadge } from "@/components/stage-badge";
+import { cn } from "@/lib/utils";
+import { computeSeconds } from "@factory/core";
+import { LocalTime } from "@/components/local-time";
+import { Spend } from "@/components/spend";
+import { FAILURE_TEXT, outcomeText } from "../../live/format";
+import { type AttemptRow, attemptsOf, type JobView } from "../../live/timeline";
+import { useNow } from "../../live/use-now";
+import { DetailRow } from "./detail-row";
+
+function Sandbox({ until, now }: { until: string | null; now: number }) {
+  if (until === null) return null;
+  return new Date(until).getTime() > now ? (
+    <span>
+      Sandbox kept until <LocalTime iso={until} />
+    </span>
+  ) : (
+    <span className="text-faint-foreground">Sandbox expired</span>
+  );
+}
+
+function Ended({ row, repo }: { row: AttemptRow; repo: string | null }) {
+  if (!row.cause) return null;
+  const text = row.cause === "turn_failed" && row.outcome ? `${FAILURE_TEXT.turn_failed}: ${outcomeText(row.outcome, repo)}` : FAILURE_TEXT[row.cause];
+  return <span className="text-destructive-foreground">{text}</span>;
+}
+
+export function Attempts({ view, readAt }: { view: JobView; readAt: number }) {
+  const now = useNow() ?? readAt;
+  if (view.earlier.length === 0) return null;
+  return (
+    <DetailRow label="Attempts" summary={<span className="tabular-nums">{view.attempt} attempts</span>}>
+      <ol className="flex flex-col divide-y rounded-lg border">
+        {attemptsOf(view).map((row) => {
+          const current = row.n === view.attempt;
+          return (
+            <li key={row.n} className={cn("flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-1.5 text-xs", current && "bg-muted/40")}>
+              <span className="w-20 shrink-0 font-medium text-foreground">Attempt {row.n}</span>
+              {current ? <StageBadge stage={view.stage} /> : null}
+              <Ended row={row} repo={view.repo} />
+              {row.pr ? (
+                <a href={row.pr.url} target="_blank" rel="noreferrer" className="flex items-center gap-1 font-medium text-foreground underline-offset-4 hover:underline">
+                  <GitPullRequestIcon aria-hidden className="size-3" />#{row.pr.number}
+                  {row.pr.closedBy ? <span className="font-normal text-muted-foreground">{row.pr.closedBy === "factory" ? "superseded" : "closed on GitHub"}</span> : null}
+                </a>
+              ) : null}
+              <span className="ms-auto flex items-center gap-3 text-muted-foreground tabular-nums">
+                <Spend model={row.model} computeSeconds={computeSeconds(row.clock, now)} empty="No cost" />
+                <Sandbox until={row.keepSandboxUntil} now={now} />
+              </span>
+            </li>
+          );
+        })}
+      </ol>
+    </DetailRow>
+  );
+}

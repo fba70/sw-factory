@@ -1,0 +1,21 @@
+{
+  "name": "@factory/sources",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./link": "./src/link.ts",
+    "./slack-api": "./src/slack/api.ts"
+  },
+  "dependencies": {
+    "@factory/core": "workspace:*",
+    "@factory/db": "workspace:*",
+    "@factory/events": "workspace:*",
+    "@factory/github": "workspace:*",
+    "drizzle-orm": "0.45.4",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@factory/testing": "workspace:*"
+  }
+}

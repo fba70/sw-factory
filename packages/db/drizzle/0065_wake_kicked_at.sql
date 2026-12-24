@@ -1,0 +1,1 @@
+ALTER TABLE "job_wakes" ADD COLUMN "kicked_at" timestamp with time zone;

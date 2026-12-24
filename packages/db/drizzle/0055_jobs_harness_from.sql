@@ -1,0 +1,2 @@
+ALTER TABLE "jobs" ADD COLUMN "harness_from" text;--> statement-breakpoint
+ALTER TABLE "jobs" ADD CONSTRAINT "jobs_harness_from" CHECK ("jobs"."harness_from" in ('label', 'picked', 'repo', 'workspace', 'default'));

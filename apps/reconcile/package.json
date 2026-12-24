@@ -1,0 +1,14 @@
+{
+  "name": "@factory/reconcile",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@factory/core": "workspace:*",
+    "@factory/db": "workspace:*",
+    "@factory/sandbox": "workspace:*"
+  },
+  "devDependencies": {
+    "@factory/testing": "workspace:*",
+    "drizzle-orm": "0.45.4"
+  }
+}

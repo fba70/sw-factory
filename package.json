@@ -1,0 +1,35 @@
+{
+  "name": "software-factory",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.14.0",
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p apps/web/tsconfig.json",
+    "lint": "eslint --max-warnings 0 .",
+    "test": "node scripts/test.mjs",
+    "build:web": "pnpm run build:driver && pnpm --filter @factory/web build",
+    "start:web": "pnpm --filter @factory/web start",
+    "build:driver": "tsx packages/driver/scripts/build.ts",
+    "db:generate": "cd packages/db && drizzle-kit generate",
+    "db:migrate": "tsx packages/db/src/cli.ts migrate",
+    "db:rebuild": "tsx packages/db/src/cli.ts rebuild",
+    "db:reseal": "tsx packages/db/src/cli.ts reseal"
+  },
+  "devDependencies": {
+    "@factory/core": "workspace:*",
+    "@factory/db": "workspace:*",
+    "@factory/testing": "workspace:*",
+    "@types/node": "26.6.6",
+    "@types/pg": "8.23.1",
+    "eslint": "9.39.5",
+    "pg": "8.23.1",
+    "playwright": "1.65.1",
+    "tsx": "4.23.16",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.74.0",
+    "yaml": "2.9.1"
+  },
+  "engines": {
+    "node": "24.x"
+  }
+}

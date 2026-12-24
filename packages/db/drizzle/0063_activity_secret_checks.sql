@@ -1,0 +1,4 @@
+DROP INDEX CONCURRENTLY IF EXISTS "events_activity_next";--> statement-breakpoint
+CREATE INDEX CONCURRENTLY "events_activity_next" ON "events" USING btree ("seq") WHERE "events"."type" in ('job.claimed', 'answer.recorded', 'control.requested', 'merge.approved', 'pr_retry.requested', 'revert.retry_requested', 'attempt.retry_requested', 'driver.changed', 'attention.dismissed', 'command.requested', 'member.invited', 'member.joined', 'member.removed', 'settings.changed', 'repo.policy_changed', 'repo.added', 'repo.enabled_changed', 'repo.secret_saved', 'repo.secret_removed', 'repo.secret_checks_changed', 'identity.linked', 'identity.unlinked', 'source.saved');--> statement-breakpoint
+DROP INDEX CONCURRENTLY IF EXISTS "events_activity";--> statement-breakpoint
+ALTER INDEX "events_activity_next" RENAME TO "events_activity";

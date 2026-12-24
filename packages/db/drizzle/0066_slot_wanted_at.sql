@@ -1,0 +1,1 @@
+ALTER TABLE "job_wakes" ADD COLUMN "slot_wanted_at" timestamp with time zone;

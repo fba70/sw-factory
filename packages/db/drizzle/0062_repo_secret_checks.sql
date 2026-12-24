@@ -1,0 +1,1 @@
+ALTER TABLE "repo_secrets" ADD COLUMN "checks" boolean DEFAULT false NOT NULL;

@@ -1,0 +1,1 @@
+ALTER TABLE "jobs" ADD COLUMN "reactor_failure" jsonb;
