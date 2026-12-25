@@ -3,6 +3,7 @@ import {
   awaitSchema,
   connectionMethod,
   createDatabase,
+  directAddress,
   type Db,
   gitHubAppCredentials,
   harnessOfTurn,
@@ -91,7 +92,7 @@ const log = (msg: string, fields: Record<string, unknown> = {}) => console.error
 
 /** Web's pre-deploy command migrates; the two services deploy apart, so a task waits for the schema its code expects. */
 async function withDatabase<T>(env: Env, poolSize: number, waitMs: number, run: (db: Db) => Promise<T>): Promise<T> {
-  const database = createDatabase(env.DATABASE_URL as string, poolSize);
+  const database = createDatabase(directAddress(env), poolSize);
   try {
     await awaitSchema(database.pool, { waitMs });
     return await run(database.db);

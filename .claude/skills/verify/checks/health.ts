@@ -13,7 +13,7 @@ import { runEnv } from "../scripts/run";
 
 const env = runEnv();
 
-const database = createDatabase(env.DATABASE_URL ?? "", 1);
+const database = createDatabase(env.DATABASE_URL_UNPOOLED ?? "", 1);
 const served = await serveFakeGitHub({});
 await freshSeat(MEMBER_EMAIL);
 const owner = await openDashboard("health");

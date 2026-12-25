@@ -29,12 +29,15 @@ async function onServer<T>(work: (client: pg.Client) => Promise<T>): Promise<T> 
   }
 }
 
-export async function createRunDatabase(): Promise<{ name: string; url: string }> {
+export async function createRunDatabase(): Promise<{ name: string; direct: string; pooled: string }> {
   const name = `${PREFIX}${Math.floor(Date.now() / 1000)}_${randomUUID().replaceAll("-", "").slice(0, 12)}`;
   await onServer((client) => client.query(`create database ${client.escapeIdentifier(name)}`));
   const url = new URL(server());
   url.pathname = `/${name}`;
-  return { name, url: url.href };
+  const pooled = new URL(url);
+  // Neon answers for the same database on this second host name, which the deployed dashboard uses.
+  if (url.hostname.endsWith(".neon.tech")) pooled.hostname = url.hostname.replace(/^[^.]+/, "$&-pooler");
+  return { name, direct: url.href, pooled: pooled.href };
 }
 
 export async function dropRunDatabase(name: string): Promise<void> {

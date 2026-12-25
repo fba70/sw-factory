@@ -16,7 +16,7 @@ function assert(ok: unknown, message: string): asserts ok {
   if (!ok) throw new Error(message);
 }
 
-const database = createDatabase(runEnv().DATABASE_URL ?? "", 2);
+const database = createDatabase(runEnv().DATABASE_URL_UNPOOLED ?? "", 2);
 const runRetention = (at: Date) => retention({ db: database.db, policy: retentionPolicy({}), log: () => {} }, { at: at.toISOString() });
 
 const dashboard = await openDashboard("retention");

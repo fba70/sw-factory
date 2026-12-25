@@ -17,7 +17,7 @@ let pool: pg.Pool | undefined;
 /** The settings travel in `options`, which only Neon's direct address accepts. An idle connection does not keep a check alive. */
 const reader = () =>
   (pool ??= new pg.Pool({
-    connectionString: runEnv().DATABASE_URL,
+    connectionString: runEnv().DATABASE_URL_UNPOOLED,
     max: 2,
     allowExitOnIdle: true,
     options: "-c default_transaction_read_only=on -c statement_timeout=30000 -c jit=off",

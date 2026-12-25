@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { RETRY, SandboxGroupId, TurnId } from "@factory/core";
-import { baseSnapshotStore, beginTaskAttempt, createDatabase, llmTurnToken, loadSettings, revivePr, reviveTurn, sealingKeysFrom, unsealRepoSecrets } from "@factory/db";
+import { baseSnapshotStore, beginTaskAttempt, createDatabase, directAddress, llmTurnToken, loadSettings, revivePr, reviveTurn, sealingKeysFrom, unsealRepoSecrets } from "@factory/db";
 import { loadDriverBundle } from "@factory/driver/host";
 import { baseProvision, localSandboxRoot, localTasks, type SandboxApi, SandboxClient } from "@factory/sandbox";
 import { FAKE_ACP_AGENT, LocalSandboxApi, RUN_TS_SHELL } from "@factory/testing";
@@ -37,11 +37,10 @@ const DRIVER_DIST = process.env.FACTORY_LOCAL_DRIVER_DIST ?? `${REPO_ROOT}packag
 const SANDBOX_ROOT = localSandboxRoot(process.env);
 
 const DEV_ONLY_LLM_KEY = process.env.FACTORY_ENCRYPTION_KEY ?? "local-dev-key-local-dev-key-local";
-const databaseUrl = process.env.DATABASE_URL;
-if (!databaseUrl) throw new Error("set DATABASE_URL to the local database");
+const databaseUrl = directAddress(process.env);
 
 async function withLocalDeps<T>(run: (deps: TurnDeps, wiring: JobWiring) => Promise<T>): Promise<T> {
-  const database = createDatabase(databaseUrl as string, 3);
+  const database = createDatabase(databaseUrl, 3);
   const api = new LocalSandboxApi({}, { root: SANDBOX_ROOT });
   mkdirSync(`${api.root}/workspace`, { recursive: true });
   try {

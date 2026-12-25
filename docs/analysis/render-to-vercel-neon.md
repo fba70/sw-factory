@@ -178,7 +178,7 @@ The code uses the standard `pg` driver and Drizzle, so the schema and queries st
 
 - **Live updates need a direct connection.** `apps/web/src/live/hub.ts` uses `LISTEN`. The Neon pooled address does not support it.
 - **Migrations need a direct connection.** They use a session lock, which the pooled address does not support.
-- **Other queries can use the pooled address.** Their locks are limited to one transaction. But `packages/db/src/pool.ts` sends the start option `jit=off`, and the Neon pooler refuses it (tested 2026-12-24). Set `jit` on the database instead.
+- **Other queries can use the pooled address.** Their locks are limited to one transaction. But `packages/db/src/pool.ts` sends the start option `jit=off`, and the Neon pooler refuses it (tested 2026-12-24). So `db:migrate` stores `jit` and the time limits on the database.
 - **The database will not sleep.** The one-minute timer reads it each minute.
 - **More connections.** Each Vercel instance opens its own pool. Use small pools.
 - **One factory per database.** Production uses the main Neon branch. Development and previews use other branches.
@@ -435,6 +435,7 @@ The Vercel Pro seat price is not included, because I did not check it.
 ## 9. Recommended order
 
 0. **Small proof.** On Vercel Pro, run one real agent turn in a sandbox, follow it in short steps, then stop and restart the sandbox. Confirm that the plan includes the network allow-list.
+   *Postponed on 2026-12-25, because no Vercel Pro project is connected yet. The steps go on with fakes and Neon. Each test that needs a real Vercel project goes behind one switch, `VERCEL_LIVE_TESTS=1`, which is off by default. Run this proof and those tests before the first deployment.*
 1. **Node.js.** Move the packages, scripts and tests from Bun to Node.js, pnpm and the Node.js test runner.
 2. **Prepare.** Remove Render names from the interfaces: ID formats, groups, environment variables and prices. Behavior does not change. Then replace GitHub sign-in and passkeys with the email code, and add the GitHub connection to the account page.
 3. **Neon.** Connect to Neon with a direct and a pooled address.

@@ -1,4 +1,5 @@
 import type { JobId } from "@factory/core";
+import { requireDirect } from "@factory/db";
 import pg from "pg";
 
 export interface JobHub {
@@ -14,6 +15,7 @@ const RECONNECT_MS = 5_000;
 const warn = (msg: string, error: unknown) => console.error(JSON.stringify({ level: "warn", component: "hub", msg, error: error instanceof Error ? error.message : String(error) }));
 
 export function createHub(connectionString: string, { reconnectMs = RECONNECT_MS } = {}): JobHub {
+  requireDirect(connectionString, "the live hub");
   const readers = new Map<string, Set<() => void>>();
   const anyReaders = new Set<() => void>();
   let current: pg.Client | null = null;

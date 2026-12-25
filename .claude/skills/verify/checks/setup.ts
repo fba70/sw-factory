@@ -8,7 +8,7 @@ import { connectGitHubAs, OCTOCAT_ON_GITHUB, OWNER_EMAIL } from "../scripts/peop
 import { runEnv } from "../scripts/run";
 
 const env = runEnv();
-const database = createDatabase(env.DATABASE_URL ?? "", 1);
+const database = createDatabase(env.DATABASE_URL_UNPOOLED ?? "", 1);
 const keys = sealingKeysFrom(env);
 const WEBHOOK_SECRET = "verify-setup";
 

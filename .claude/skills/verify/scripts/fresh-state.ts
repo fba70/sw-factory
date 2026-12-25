@@ -9,7 +9,7 @@ import { runDir, runEnv } from "./run";
 // and again in its `finally`, so the checks pass in any order on one factory.
 
 async function onDatabase<T>(work: (database: Database) => Promise<T>): Promise<T> {
-  const database = createDatabase(runEnv().DATABASE_URL ?? "", 1);
+  const database = createDatabase(runEnv().DATABASE_URL_UNPOOLED ?? "", 1);
   try {
     return await work(database);
   } finally {

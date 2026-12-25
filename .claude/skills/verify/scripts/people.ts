@@ -12,7 +12,7 @@ export { HUBOT_ON_GITHUB, MEMBER_EMAIL, OCTOCAT_ON_GITHUB, OWNER_EMAIL };
 
 async function onDatabase<T>(work: (database: Database, env: Record<string, string>) => Promise<T>): Promise<T> {
   const env = runEnv();
-  const database = createDatabase(env.DATABASE_URL ?? "", 1);
+  const database = createDatabase(env.DATABASE_URL_UNPOOLED ?? "", 1);
   try {
     return await work(database, env);
   } finally {

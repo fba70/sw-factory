@@ -16,6 +16,7 @@
     "@factory/sandbox": "workspace:*",
     "@factory/sources": "workspace:*",
     "@tailwindcss/postcss": "4.3.5",
+    "@vercel/functions": "4.0.8",
     "better-auth": "1.7.27",
     "class-variance-authority": "0.7.1",
     "cn": "0.5.2",

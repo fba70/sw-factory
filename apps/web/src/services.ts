@@ -1,7 +1,8 @@
 import { type BoardCard, boardCard, localWorkflowsRequested, type TaskStarter } from "@factory/core";
-import { createDatabase, type Database, listBoard, type SealingKeys, sealingKeysFrom } from "@factory/db";
+import { createDatabase, type Database, directAddress, listBoard, REQUEST_STATEMENT_TIMEOUT_MS, type SealingKeys, sealingKeysFrom } from "@factory/db";
 import { createLens, LENS_LIMITS, type Lens, type LensOptions, loadLensScript } from "@factory/driver/lens";
 import { connectDashboardPlatform, type DashboardPlatform, localSandboxRoot } from "@factory/sandbox";
+import { attachDatabasePool } from "@vercel/functions";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -26,16 +27,20 @@ function env(name: "DATABASE_URL" | "ANTHROPIC_API_KEY"): string {
 // would open its own pool and LISTEN connection, so both live on globalThis and stay one per process.
 const shared = globalThis as typeof globalThis & { factoryDatabase?: Database; factoryHub?: JobHub; factoryBoard?: SharedRead<BoardCard[]> };
 
-/** No dashboard read or write should take this long; the timeout frees the pool slot of one that does. */
-export const WEB_STATEMENT_TIMEOUT_MS = 15_000;
+function openDatabase(): Database {
+  const database = createDatabase(env("DATABASE_URL"), 5, { statementTimeoutMs: REQUEST_STATEMENT_TIMEOUT_MS });
+  // Vercel suspends an idle instance; this keeps it awake until the pool has closed its idle connections.
+  if (process.env.VERCEL) attachDatabasePool(database.pool);
+  return database;
+}
 
 export function db(): Database {
-  shared.factoryDatabase ??= createDatabase(env("DATABASE_URL"), 5, { statementTimeoutMs: WEB_STATEMENT_TIMEOUT_MS });
+  shared.factoryDatabase ??= openDatabase();
   return shared.factoryDatabase;
 }
 
 export function hub(): JobHub {
-  shared.factoryHub ??= createHub(env("DATABASE_URL"));
+  shared.factoryHub ??= createHub(directAddress(process.env));
   return shared.factoryHub;
 }
 

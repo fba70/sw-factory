@@ -13,7 +13,7 @@ import { needsPipeline, runDir, runEnv } from "../scripts/run";
 needsPipeline("warm-snapshot");
 
 /** db.ts reads only, so the seeded rows go through a connection of the check's own. */
-const database = createDatabase(runEnv().DATABASE_URL ?? "", 1);
+const database = createDatabase(runEnv().DATABASE_URL_UNPOOLED ?? "", 1);
 const repo = `acme/warm-${randomUUID().slice(0, 6)}`;
 const recipeText = JSON.stringify({ setup: ["true"], checks: {} });
 const parsed = parseRecipe(recipeText);

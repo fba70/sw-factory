@@ -47,7 +47,7 @@ Worked example: `revert.retry_requested`, the owner's Retry revert button. Commi
     - `packages/db/src/projections.test.ts` has tests that append events, then compare the live tables with a replay. Add one for your type.
     - `packages/db/src/intents.test.ts` covers intents. Assert the repeat with the same `request_id` writes nothing new.
     - Run `pnpm run typecheck`, `pnpm run lint`, `pnpm test packages/events packages/db`, then the full `pnpm test`.
-    - Against a database with real history, `pnpm run db:rebuild --check` exits 1 when a replay differs from the live tables. It needs `DATABASE_URL`.
+    - Against a database with real history, `pnpm run db:rebuild --check` exits 1 when a replay differs from the live tables. It needs `DATABASE_URL_UNPOOLED`.
 
 ## Changing an existing event
 

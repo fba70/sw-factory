@@ -20,7 +20,7 @@ pnpm test            # Node's test runner; database suites run on Neon
 - The Postgres suites use `TEST_DATABASE_URL`, or `DATABASE_URL_UNPOOLED` from `.env.local`. Each suite makes and drops its own `sf_test_…` database there. `SKIP_DB_TESTS=1 pnpm test` skips them.
 - In Claude Code, the stop hook in `.claude/settings.json` runs typecheck and lint when a TypeScript or JavaScript file changed. It blocks the session from stopping until both pass. It does not run tests.
 - `pnpm run build:web` builds the in-sandbox driver bundle and then the dashboard.
-- Database: `pnpm run db:generate` after a schema change, then commit the SQL and `meta` under `packages/db/drizzle/`. `db:migrate`, `db:rebuild` and `db:reseal` need `DATABASE_URL`.
+- Database: `pnpm run db:generate` after a schema change, then commit the SQL and `meta` under `packages/db/drizzle/`. `db:migrate`, `db:rebuild` and `db:reseal` need `DATABASE_URL_UNPOOLED`, the direct Neon address.
 - `.env.example` lists every runtime environment variable by service and says which are required. `render.yaml` sets them on Render.
 
 ## Repo map

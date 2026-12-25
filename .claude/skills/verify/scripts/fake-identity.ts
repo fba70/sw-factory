@@ -40,7 +40,7 @@ export async function serveFakeIdentity(): Promise<ServedIdentity> {
  */
 export async function seedConnection(source: "slack" | "linear", { oauth, workspaceId }: { oauth: boolean; workspaceId?: string }): Promise<void> {
   const env = runEnv();
-  const database = createDatabase(env.DATABASE_URL ?? "", 1);
+  const database = createDatabase(env.DATABASE_URL_UNPOOLED ?? "", 1);
   const keys = sealingKeysFrom(env);
   const [clientId, clientSecret] = oauth ? CLIENTS[source] : [null, null];
   try {

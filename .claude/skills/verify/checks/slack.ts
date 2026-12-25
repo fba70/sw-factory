@@ -9,7 +9,7 @@ import { clearSources, ownerId, setSeededRepo } from "../scripts/fresh-state";
 import { runEnv } from "../scripts/run";
 
 const env = runEnv();
-const database = createDatabase(env.DATABASE_URL ?? "", 2);
+const database = createDatabase(env.DATABASE_URL_UNPOOLED ?? "", 2);
 const keys = sealingKeysFrom(env);
 const slack = new FakeSlack(env.VERIFY_BASE_URL);
 const REPO = "acme/verify-slack";

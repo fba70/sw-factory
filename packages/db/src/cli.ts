@@ -1,4 +1,5 @@
 import { DEFAULT_SETTINGS, maxRunningJobs, RepoFullName } from "@factory/core";
+import { directAddress } from "./address";
 import { resealConnections } from "./connections";
 import { resealGitHubApp } from "./github-app";
 import { resealRepoSecrets } from "./repo-secrets";
@@ -11,8 +12,7 @@ import { seedRepo } from "./repos";
 import { seedSettings } from "./settings";
 import { sealingKeysFrom } from "./sealed";
 
-const url = process.env.DATABASE_URL;
-if (!url) throw new Error("DATABASE_URL is not set");
+const url = directAddress(process.env);
 
 const [command] = process.argv.slice(2);
 switch (command) {

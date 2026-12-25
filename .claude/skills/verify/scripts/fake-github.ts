@@ -30,7 +30,7 @@ export async function serveFakeGitHub(repos: Record<string, { installation: numb
   });
 
   const webhookSecret = `verify-webhook-${crypto.randomUUID()}`;
-  const database = createDatabase(env.DATABASE_URL ?? "", 1);
+  const database = createDatabase(env.DATABASE_URL_UNPOOLED ?? "", 1);
   try {
     await database.db.delete(schema.githubApp);
     const app = { appId: Number(github.appId), slug: github.slug, htmlUrl: `https://github.com/apps/${github.slug}`, ownerLogin: "octocat", clientId: "Iv1.verify" };

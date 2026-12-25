@@ -25,7 +25,7 @@ export interface DemoPrs {
 
 export function demoPrs(env: Record<string, string>, github: FakeGitHub): DemoPrs {
   Object.assign(process.env, env);
-  const database = createDatabase(env.DATABASE_URL ?? "", 3);
+  const database = createDatabase(env.DATABASE_URL_UNPOOLED ?? "", 3);
   const db = database.db;
   const api = new LocalSandboxApi({}, { root: env.FACTORY_LOCAL_SANDBOX_ROOT ?? "" });
   const sandboxes = new SandboxClient(api as unknown as SandboxApi, { pollMs: 50 });

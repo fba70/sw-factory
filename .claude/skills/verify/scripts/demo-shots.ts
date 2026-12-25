@@ -84,7 +84,7 @@ async function healthReadings(served: Awaited<ReturnType<typeof serveFakeGitHub>
   const delivery = JSON.stringify({ action: "completed", check_suite: { head_sha: "9f2c41d7e0b8a6c3f5d1e4b7a9c2d0f6e8b1a3c5", conclusion: "success", status: "completed" }, repository: { full_name: DEMO_REPOS[1], default_branch: "main" } });
   const answer = await fetch(webhookRequest(served.webhookSecret, "check_suite", delivery, { url: `${base}/api/github/webhook` }));
   if (answer.status !== 202) throw new Error(`the webhook delivery answered ${answer.status}`);
-  const database = createDatabase(env.DATABASE_URL ?? "", 1);
+  const database = createDatabase(env.DATABASE_URL_UNPOOLED ?? "", 1);
   try {
     const now = new Date();
     await recordHeartbeat(database.db, { name: "sweep", detail: { listed: 9, group: { state: "counted", inGroup: 9, limit: 40 }, swept: {} } }, now);

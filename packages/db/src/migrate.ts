@@ -3,6 +3,8 @@ import { type MigrationMeta, readMigrationFiles } from "drizzle-orm/migrator";
 import { fileURLToPath } from "node:url";
 import { setTimeout as sleep } from "node:timers/promises";
 import pg from "pg";
+import { requireDirect } from "./address";
+import { DATABASE_DEFAULTS, startupOptions } from "./pool";
 
 const MIGRATIONS = fileURLToPath(new URL("../drizzle", import.meta.url));
 const LOCK_NOT_AVAILABLE = "55P03";
@@ -22,17 +24,20 @@ export interface MigrateOptions {
  * migration queued behind a long reader never queues every write behind itself; the run then retries with backoff.
  * Consecutive migrations share one transaction, as drizzle's own migrator does. A migration that uses CONCURRENTLY runs
  * statement by statement outside a transaction, as Postgres requires, and ends the transaction before it.
+ * Every run also stores the connection defaults on the database, which a restored or copied database does not carry.
  */
 export async function migrate(connectionString: string, { migrationsFolder = MIGRATIONS, lockTimeoutMs = 5_000, attempts = 5, backoffMs = 1_000 }: MigrateOptions = {}): Promise<void> {
   const migrations = readMigrationFiles({ migrationsFolder });
-  const client = new pg.Client({ connectionString, options: "-c jit=off" });
+  requireDirect(connectionString, "migrate");
+  const client = new pg.Client({ connectionString, options: startupOptions({ jit: "off", statement_timeout: 0 }) });
   await client.connect();
   try {
     await takeMigrateLock(client);
     await client.query("select set_config('lock_timeout', $1, false)", [`${lockTimeoutMs}ms`]);
     for (let attempt = 1; ; attempt++) {
       try {
-        return await applyPending(client, migrations);
+        await applyPending(client, migrations);
+        return await storeDefaults(client);
       } catch (error) {
         if ((error as { code?: string }).code !== LOCK_NOT_AVAILABLE || attempt >= attempts) throw error;
         const waitMs = backoffMs * 2 ** (attempt - 1);
@@ -43,6 +48,12 @@ export async function migrate(connectionString: string, { migrationsFolder = MIG
   } finally {
     await client.end();
   }
+}
+
+async function storeDefaults(client: pg.Client): Promise<void> {
+  const { rows } = await client.query<{ name: string }>("select current_database() as name");
+  const database = client.escapeIdentifier(rows[0]!.name);
+  for (const [setting, value] of Object.entries(DATABASE_DEFAULTS)) await client.query(`alter database ${database} set ${setting} = ${client.escapeLiteral(String(value))}`);
 }
 
 const LOCK_POLL_MS = 100;

@@ -25,7 +25,7 @@ export async function serveFakeLinear(apiKey: string): Promise<ServedLinear> {
 }
 
 export async function seedEnabledRepo(fullName: string): Promise<void> {
-  const database = createDatabase(runEnv().DATABASE_URL ?? "", 1);
+  const database = createDatabase(runEnv().DATABASE_URL_UNPOOLED ?? "", 1);
   try {
     await seedRepo(database.db, RepoFullName.parse(fullName));
   } finally {
