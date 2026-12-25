@@ -165,7 +165,7 @@ Run these only when the user asks. They use the deployed factory, real sandboxes
 - `apps/web/scripts/*-check.ts` (`activity`, `command`, `inbox`, `lens`, `retry`, `takeover`) run with `node --import tsx` against the production database. They need the variables that `apps/web/src/services.ts` reads, and print JSON lines.
 - The signed-in dashboard of the deployed factory is the owner's own check. Do not automate a sign-in there.
 
-The live results recorded so far are in `docs/archive/`. They come from the platform the factory ran on before.
+No live results are recorded yet, because the factory has not run on Vercel.
 
 ## Feature map
 

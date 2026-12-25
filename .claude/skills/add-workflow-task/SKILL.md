@@ -14,7 +14,7 @@ Worked example: `configureWebhook`. Read these four files before you start:
 - `packages/pipeline/src/services.ts` builds its deps in `withConfigureWebhookDeps`.
 - `apps/web/src/app/(dashboard)/setup/github-app/actions.ts` starts it from a server action.
 
-A larger example with a sandbox is `connectLogin` in `packages/pipeline/src/connect/login.ts`. Commit `54bfe41` added it and shows the minimal file set.
+A larger example with a sandbox is `connectLogin` in `packages/pipeline/src/connect/login.ts`.
 
 ## Steps
 

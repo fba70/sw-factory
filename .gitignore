@@ -6,6 +6,7 @@ dist/
 *.tsbuildinfo
 .DS_Store
 todo.md
+!docs/todo.md
 .worktrees/
 .next/
 next-env.d.ts

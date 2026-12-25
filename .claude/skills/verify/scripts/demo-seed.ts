@@ -1,5 +1,5 @@
 /**
- * Fills a fresh verify run with believable demo state for the README: three acme repositories, every harness connected,
+ * Fills a fresh verify run with believable demo state for screenshots: three acme repositories, every harness connected,
  * setup complete, and jobs in every column of the board, filed through the dashboard the way the owner would. Each job's
  * turn replays a scripted session from demo-jobs.ts through the real driver (see demo-agent.ts), and the PR jobs get
  * their PRs on the fake GitHub (see demo-pr.ts). Start the run with

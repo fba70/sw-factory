@@ -1,6 +1,6 @@
 # Acceptance
 
-This doc says how to prove [PRD §9](../prd.md#9-acceptance-what-rock-solid-means) on the deployed factory. Each section names one §9 item, how to run it, what it spends, and what counts as a pass.
+This doc says how to prove that the deployed factory is reliable. Each section names one acceptance item, how to run it, what it spends, and what counts as a pass.
 
 The acceptance kit in `packages/pipeline/scripts/acceptance/` runs most items. It starts jobs and reads their state through operator tasks (`smokeTurn`, `jobState`, `smokeControl`, `smokeTakeover`, `smokeCommand`, `smokeAnswer`, `smokeRetry`, `auditTurn`), which it calls over the factory's ops route, `/api/ops/tasks`. It reads the demo repo through the GitHub REST API and never writes to it. The crash cells also cancel a run through the ops route, and read or delete a sandbox through the Vercel Sandbox API. Every scenario is a table of steps in `scenarios.ts`, and one runner executes the table.
 
@@ -43,7 +43,7 @@ Add these in the factory repo under **Settings**, **Secrets and variables**, **A
 | `ACCEPTANCE_FACTORY_OPS_SECRET` | Secret | The value of `FACTORY_OPS_SECRET` in the deployment. The kit uses it to start operator tasks, read their results and cancel a run. | It starts any task of this factory, and nothing else in Vercel. To take it back, change `FACTORY_OPS_SECRET` and redeploy. |
 | `ACCEPTANCE_GITHUB_TOKEN` | Secret | A fine-grained personal access token that reads the demo repo. The demo repo is private, so the kit cannot read it without one. | Repository access: only the demo repo. Permissions: Contents read, Pull requests read, Metadata read. Nothing writes. |
 | `ACCEPTANCE_ENABLED` | Variable | Set it to `true` to allow live runs. While it is unset, every live job is skipped. | |
-| `ACCEPTANCE_REPO` | Variable | The demo repo as `owner/name`. Optional. The default is `ski043/marshal-factory-demo`. | |
+| `ACCEPTANCE_REPO` | Variable | Your demo repo, as `owner/name`. Set it: the built-in default is the original author's private repo. | |
 | `FACTORY_URL` | Variable | The address of the deployed factory, the same as `BETTER_AUTH_URL`. | |
 | `ACCEPTANCE_NIGHTLY` | Variable | Set it to `true` to run the nightly schedule. Optional, and it also needs `ACCEPTANCE_ENABLED`. | |
 | `ACCEPTANCE_NIGHTLY_SCENARIOS` | Variable | The scenarios the nightly run starts, separated by spaces. Optional. The default is `harnesses`. | |

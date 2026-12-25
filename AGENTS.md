@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Software Factory V2 runs coding agents on a team's tickets in cloud sandboxes on Vercel, and turns each ticket into a pull request. One team deploys one factory. The repo is a Node.js, pnpm and TypeScript monorepo with one Next.js app that holds the dashboard and the pipeline (Vercel Workflows), and an event-sourced Postgres store on Neon.
+SW FACTORY runs coding agents on a team's tickets in cloud sandboxes on Vercel, and turns each ticket into a pull request. One team deploys one factory. The repo is a Node.js, pnpm and TypeScript monorepo with one Next.js app that holds the dashboard and the pipeline (Vercel Workflows), and an event-sourced Postgres store on Neon.
 
 This file is a map. It holds the commands, the rules you cannot see from one file, and where to read more. The code is the source of truth. When a doc disagrees with the code, trust the code and fix the doc in the same change.
 
@@ -65,16 +65,15 @@ Read the doc that matches your task before you change code. Do not read them all
 
 | Read | When |
 |---|---|
-| [prd.md](prd.md) | You need to know what the product does, for whom, and what is out of scope. |
 | [docs/architecture.md](docs/architecture.md) | You touch a package boundary, the data model, the job lifecycle, the driver, or security. |
 | [docs/turn-contract.md](docs/turn-contract.md) | You change how a turn starts, streams, ends, or recovers after a crash. |
 | [docs/tech-stack.md](docs/tech-stack.md) | You add or replace a library or service. Versions live in the `package.json` files. |
 | [docs/conventions.md](docs/conventions.md) | You write code or tests and want the detailed rules: boundaries, error shapes, test setup, migrations, git. |
 | [docs/deployment.md](docs/deployment.md) | You deploy the factory, change a setting, rotate a key or roll back. |
-| [docs/acceptance.md](docs/acceptance.md) | You run or change the PRD §9 acceptance checks against the deployed factory, or the kit in `packages/pipeline/scripts/acceptance/`. |
+| [docs/todo.md](docs/todo.md) | You want to know what remains before the factory is live: the deploy, the tests on real Vercel and the tuning. |
+| [docs/acceptance.md](docs/acceptance.md) | You run or change the acceptance checks against the deployed factory, or the kit in `packages/pipeline/scripts/acceptance/`. |
 | [docs/glossary.md](docs/glossary.md) | You meet a domain term such as turn, driver, Lens, takeover, intent, fact or sweep. |
 | [.claude/skills/](.claude/skills/) | You add a pipeline task or an event type, or you verify a change in the running app (`verify`). Each skill is a numbered procedure grounded in a worked example. |
-| [docs/archive/](docs/archive/README.md) | You need the history behind a decision. Never follow an archived doc as instructions. |
 
 ## Where things go wrong
 

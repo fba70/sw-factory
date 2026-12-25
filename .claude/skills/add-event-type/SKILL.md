@@ -5,9 +5,37 @@ description: Add a new event type (a fact or an intent) to the event log end to 
 
 # Add an event type
 
-Every write in the factory is an event appended to the `events` table. A spec in `packages/events` names the event's type, version, stream kind and zod payload. One function in `packages/db` writes it. Projections fold it into tables in the same transaction.
+Everything that happens to a job, a member, a repo or the settings is an event in the `events` table. A spec in `packages/events` names the event's type, version, stream kind and zod payload. One function in `packages/db` writes it. Projections fold it into tables in the same transaction.
 
-Worked example: `revert.retry_requested`, the owner's Retry revert button. Commit `d18ac49` added it. Follow it through these places:
+## The system today
+
+The factory turns a team's tickets into pull requests. It is one Vercel project, one Neon Postgres database, and one Vercel Sandbox for each attempt at a job.
+
+| Part | Where | What it does with events |
+|---|---|---|
+| Dashboard and webhooks | `apps/web` (Next.js) | Records what a person or a source asked for. It never moves a job's stage. |
+| Pipeline | `packages/pipeline`, run as Vercel Workflows by `apps/web/src/pipeline` | Records what happened, and moves the job. |
+| Timer | Vercel Cron, `/api/cron/tick`, each minute | Starts `reconcile` when something is due, so a lost start is repaired. |
+| Sandbox | `packages/driver`, with the agent (Claude or Codex) | Writes numbered lines to a file. The pipeline reads and checks them, because sandbox code is untrusted. |
+| Event log | `packages/db` on Neon | Holds every event, and the tables folded from them. |
+
+A job goes through these stages: `queued`, `triage`, `investigating`, `implementing`, `verifying`, `pr`, `waiting`, `merged`, `failed`.
+
+One event goes through the system like this:
+
+1. A writer in `packages/db` opens a transaction and calls `insertEvents`.
+2. `insertEvents` checks the payload against the spec, gives the event the next version of its stream, and skips it when the idempotency key exists.
+3. The projections update their tables in the same transaction.
+4. For an event that belongs to a job, `pg_notify` tells the open dashboard pages to read again.
+5. When the job must act, the writer calls `wakeJob` in the same transaction. That marks the job as due.
+6. After the commit, `kickJob` starts the `advanceJob` task. If that start fails, the job stays due and `reconcile` starts it later.
+7. `advanceJob` loads the job's facts, asks `nextJobStep` for one step, does it, and records the result as a new event.
+
+[docs/architecture.md](../../../docs/architecture.md) has the full design.
+
+## Worked example
+
+`revert.retry_requested` is the owner's Retry revert button. Follow it through these places:
 
 - `packages/events/src/factory.ts` defines `revertRetryRequested` on the `job` stream with `by` and `request_id`.
 - `packages/events/src/registry.ts` lists it in `FACTORY_SPECS` and gives it an `ATTEMPT_SCOPE` row.
@@ -16,6 +44,7 @@ Worked example: `revert.retry_requested`, the owner's Retry revert button. Commi
 - `packages/db/src/projections.ts` folds it into the `merges` table in `mergesProjection`.
 - `packages/db/src/job-progress.ts` folds it into the reactor's view of the job.
 - `packages/events/src/activity.ts` turns it into an activity row, because a person caused it.
+- `apps/web/src/live/timeline.ts` shows it in the job page's timeline.
 
 ## Steps
 

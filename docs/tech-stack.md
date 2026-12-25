@@ -1,8 +1,8 @@
-# Software Factory V2: Tech Stack
+# Tech stack
 
 Status: living reference. Last verified against package.json files on 2026-12-25.
 
-Companion to [prd.md](../prd.md) and [architecture.md](architecture.md).
+Companion to [architecture.md](architecture.md).
 
 Two services run the factory. **Vercel** hosts one Next.js app that holds the dashboard, the webhooks and the pipeline, and it runs the timer, the workflows and the sandboxes. **Neon** holds the Postgres database. [Vercel platform](#vercel-platform) lists how the code reaches each part.
 
@@ -12,10 +12,10 @@ This page names version families, not pins. The `package.json` files at the root
 
 | Choice | Use | Why |
 |---|---|---|
-| **TypeScript 5** (strict) | Everything | Same as V1 |
+| **TypeScript 5** (strict) | Everything | Type errors show before a run |
 | **Node.js 24, pnpm, tsx** | Runtime, package manager and workspaces, and running TypeScript scripts | One runtime for the app, the pipeline and the driver |
-| **zod 4** | Every boundary: webhooks, events, ACP payloads, recipe, settings, env | Same as V1 |
-| **ESLint 9** + `typescript-eslint` boundary rules in `eslint.config.js` | Keeps `packages/core` and `packages/events` pure, keeps the sandbox-side driver away from credentials, and stops dashboard code from importing write paths or the pipeline | V1 had a lint-boundary regression; keep it |
+| **zod 4** | Every boundary: webhooks, events, ACP payloads, recipe, settings, env | Data from outside is checked before use |
+| **ESLint 9** + `typescript-eslint` boundary rules in `eslint.config.js` | Keeps `packages/core` and `packages/events` pure, keeps the sandbox-side driver away from credentials, and stops dashboard code from importing write paths or the pipeline | A broken boundary fails the build |
 
 ## Web (dashboard)
 
@@ -46,7 +46,7 @@ This page names version families, not pins. The `package.json` files at the root
 | Choice | Use |
 |---|---|
 | **Neon Postgres** | All durable state |
-| **Drizzle ORM** + **drizzle-kit** | Schema, migrations, queries (same as V1) |
+| **Drizzle ORM** + **drizzle-kit** | Schema, migrations, queries |
 | **pg** (node-postgres) | Driver. The dashboard queries through Neon's pooled address. `LISTEN`, migrations and the pipeline use the direct address |
 | Postgres `LISTEN`/`NOTIFY` | Live updates. `packages/db/src/store.ts` calls `pg_notify('events', ...)`, and `apps/web/src/services.ts` holds one `LISTEN` connection per server process |
 
@@ -80,8 +80,8 @@ No Redis or other cache is part of the stack.
 | **@agentclientprotocol/sdk** (ACP TypeScript SDK) | Installed in the image for the harness adapters |
 | **Claude Code** via `@agentclientprotocol/claude-agent-acp` | Harness (the adapter bundles the Claude Agent SDK) |
 | **Codex** via `@agentclientprotocol/codex-acp` | Harness |
-| **chrome-headless-shell** (Chrome for Testing) and **agent-browser** | The agents' headless browser, driven from the shell. The shell comes from a checksummed zip, `agent-browser` from npm ([spike 06](archive/spikes/06-agent-browser.md)) |
-| **pstack** (`michael-denyer/pstack-claude`, MIT) and the factory skill | The agents' skills: `poteto-mode`, its workflow skills and its principles, fetched from GitHub by pinned commit with their licence files, plus the factory's own rules skill, which ships in the driver bundle and the driver writes each turn. Claude loads them as local plugins, Codex from `~/.agents/skills` ([spike 07](archive/spikes/07-pstack-in-sandboxes.md)) |
+| **chrome-headless-shell** (Chrome for Testing) and **agent-browser** | The agents' headless browser, driven from the shell. The shell comes from a checksummed zip, `agent-browser` from npm |
+| **pstack** (`michael-denyer/pstack-claude`, MIT) and the factory skill | The agents' skills: `poteto-mode`, its workflow skills and its principles, fetched from GitHub by pinned commit with their licence files, plus the factory's own rules skill, which ships in the driver bundle and the driver writes each turn. Claude loads them as local plugins, Codex from `~/.agents/skills` |
 | Driver bundles | `driver.mjs` and `report-mcp.mjs`, built by `pnpm run build:driver` and uploaded per turn. `report-mcp` is the `factory-report` MCP server, written against the protocol directly with no MCP SDK |
 | git, no `gh` | The agent has no `gh` and no GitHub write token. PR actions go through `factory-report` tools |
 
@@ -102,5 +102,5 @@ No Redis or other cache is part of the stack.
 - **A second app for the pipeline.** It runs in the dashboard's Vercel project. Lint keeps dashboard code away from it.
 - **A model proxy of our own.** AI Gateway carries the calls that have no saved credential, and the sandbox firewall adds its key.
 - **Docker, Redis or Postgres on a developer's machine.** Tests use Neon, and GitHub builds the agent image.
-- **Cursor and Grok.** The harness interface can take another agent, but only Claude Code and Codex are offered.
+- **Other agents.** The harness interface can take another agent, but only Claude Code and Codex are offered.
 - **T3 Code.** The harness abstraction is ACP, threads are ACP sessions plus sandbox disk, and the UI is the dashboard.

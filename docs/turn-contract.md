@@ -411,7 +411,3 @@ A zombie only wastes compute until its slice ends.
   - `turn.started` is recorded *before* the driver can start.
   - `pr.dispatched` comes *after* the start, because the key makes the start repeatable and the fact holds the run id.
   - `append` accepts a stale `expectedVersion` when the key already exists. That makes a re-ingest a no-op.
-
-## History
-
-The design was written for Phase 1 and proven there with live kills. Its alternatives, test plan and deviations are in git, in the version of this file at commit `7e05114`. The live results are in [spike 02](archive/spikes/02-live-results.md).

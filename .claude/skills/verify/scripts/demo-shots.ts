@@ -1,6 +1,6 @@
 /**
- * Takes the README screenshots of a run that demo-seed.ts filled: each page at 1440×900, scale 2, in the light and the
- * dark theme, into docs/images/. Then cuts docs/images/live-run.gif from the hero's recorded stream.
+ * Takes demo screenshots of a run that demo-seed.ts filled: each page at 1440×900, scale 2, in the light and the
+ * dark theme, into .verify/demo/images/. Then cuts live-run.gif there from the hero's recorded stream.
  *   node --import tsx .claude/skills/verify/scripts/demo-shots.ts [name…]     only the named shots, e.g. hero diff
  * The local factory polls no source and its GitHub is a fake, so it records the readings the cron and GitHub's
  * webhook would have left, the way checks/health.ts does, before it shoots /health.
@@ -18,7 +18,7 @@ import { serveFakeGitHub } from "./fake-github";
 import { REPO_ROOT, runDir, runEnv } from "./run";
 
 const DEMO_DIR = join(REPO_ROOT, ".verify/demo");
-const OUT = join(REPO_ROOT, "docs/images");
+const OUT = join(DEMO_DIR, "images");
 const env = runEnv();
 const base = env.VERIFY_BASE_URL ?? "";
 const hero = JSON.parse(readFileSync(join(DEMO_DIR, "hero.json"), "utf8")) as { job: string; video: string; openedAt: number };
