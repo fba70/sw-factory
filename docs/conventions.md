@@ -6,7 +6,7 @@ This page lists the rules that the code alone does not make obvious. A rule mark
 
 ## Verify a change with three commands
 
-Run these from the repo root before you push.
+Run these from the repo root before you push. GitHub runs no tests for this repo, so these commands are the only check before a deployment.
 
 | Command | What it runs |
 |---|---|
@@ -148,6 +148,6 @@ These patterns live in `apps/web` so every page gets them the same way.
 
 ## Run the manual live checks by hand
 
-The scripts `apps/web/scripts/*-check.ts` exercise a feature against a real database and a real sandbox. CI does not run them. Each one loads `apps/web/src/services.ts`, so it needs `DATABASE_URL` and the other variables that file reads. Each prints JSON lines for you to read.
+The scripts `apps/web/scripts/*-check.ts` exercise a feature against a real database and a real sandbox. `pnpm test` does not run them. Each one loads `apps/web/src/services.ts`, so it needs `DATABASE_URL` and the other variables that file reads. Each prints JSON lines for you to read.
 
 `apps/web/scripts/lens-check.ts` builds a fake owner principal so it can call the Lens route without a session. That shortcut belongs only in the script. Never copy it into app code.

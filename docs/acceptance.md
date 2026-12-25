@@ -32,25 +32,22 @@ pnpm exec tsx packages/pipeline/scripts/acceptance/cli.ts resume --state accepta
 - `resume` exits 75 under the same rule, when the park ends too late for the remaining steps before this run's deadline. Otherwise it sleeps until the park ends.
 - The kit saves the question id and a request id before it sends an answer. If the answer was recorded but its result was lost, `resume` sends the same answer again, and the factory's `already_answered` reply with the same answer counts as success.
 
-The GitHub workflow `.github/workflows/acceptance.yml` runs the same command. Start it from the Actions tab with **Run workflow**. Pick the scenarios, and clear **dry_run** for a live run. Two runs never overlap.
+Run the kit from your own machine. Start one run at a time, and keep the machine awake until it ends.
 
 ## Secrets and variables
 
-Add these in the factory repo under **Settings**, **Secrets and variables**, **Actions**.
+Set these in the terminal that runs the kit. Do not write them to a file that Git tracks.
 
-| Name | Kind | What it is | Scope |
-|---|---|---|---|
-| `ACCEPTANCE_FACTORY_OPS_SECRET` | Secret | The value of `FACTORY_OPS_SECRET` in the deployment. The kit uses it to start operator tasks, read their results and cancel a run. | It starts any task of this factory, and nothing else in Vercel. To take it back, change `FACTORY_OPS_SECRET` and redeploy. |
-| `ACCEPTANCE_GITHUB_TOKEN` | Secret | A fine-grained personal access token that reads the demo repo. The demo repo is private, so the kit cannot read it without one. | Repository access: only the demo repo. Permissions: Contents read, Pull requests read, Metadata read. Nothing writes. |
-| `ACCEPTANCE_ENABLED` | Variable | Set it to `true` to allow live runs. While it is unset, every live job is skipped. | |
-| `ACCEPTANCE_REPO` | Variable | Your demo repo, as `owner/name`. Set it: the built-in default is the original author's private repo. | |
-| `FACTORY_URL` | Variable | The address of the deployed factory, the same as `BETTER_AUTH_URL`. | |
-| `ACCEPTANCE_NIGHTLY` | Variable | Set it to `true` to run the nightly schedule. Optional, and it also needs `ACCEPTANCE_ENABLED`. | |
-| `ACCEPTANCE_NIGHTLY_SCENARIOS` | Variable | The scenarios the nightly run starts, separated by spaces. Optional. The default is `harnesses`. | |
+| Name | What it is | Scope |
+|---|---|---|
+| `FACTORY_URL` | The address of the deployed factory, the same as `BETTER_AUTH_URL`. | |
+| `FACTORY_OPS_SECRET` | The same value as in the deployment. The kit uses it to start operator tasks, read their results and cancel a run. | It starts any task of this factory, and nothing else in Vercel. To take it back, change it in Vercel and redeploy. |
+| `ACCEPTANCE_REPO` | Your demo repo, as `owner/name`. Set it: the built-in default is the original author's private repo. | |
+| `ACCEPTANCE_GITHUB_TOKEN` | A fine-grained personal access token that reads the demo repo. A private demo repo cannot be read without one. | Repository access: only the demo repo. Permissions: Contents read, Pull requests read, Metadata read. Nothing writes. |
 
-A dry run from **Run workflow** needs none of these.
+A dry run needs none of these.
 
-The cells `crash-sandbox-stop` and `crash-sandbox-terminate` read or delete a real sandbox, so they also need `VERCEL_TOKEN`, `VERCEL_TEAM_ID`, `VERCEL_PROJECT_ID` and `FACTORY_SANDBOX_IMAGE`. The GitHub workflow does not pass these, so run those two cells from your own machine, and delete the token after.
+The cells `crash-sandbox-stop` and `crash-sandbox-terminate` read or delete a real sandbox, so they also need `VERCEL_TOKEN`, `VERCEL_TEAM_ID`, `VERCEL_PROJECT_ID` and `FACTORY_SANDBOX_IMAGE`. Delete the token after.
 
 ## Demo repo preconditions
 
@@ -147,7 +144,7 @@ Run all cells, one after another:
 ACCEPTANCE_CRASH=1 pnpm exec tsx packages/pipeline/scripts/acceptance/cli.ts run 'crash-*' --i-understand-this-costs-money
 ```
 
-In GitHub, start **Acceptance** with **Run workflow**. Set **scenarios** to crash names or prefixes, check **crash**, and clear **dry_run**. The `crash` job sets `ACCEPTANCE_CRASH=1` and fails at once when a name does not start with `crash-`. The `live` job never runs crash cells, because it does not set `ACCEPTANCE_CRASH`, and it does not start when **crash** is checked. The nightly schedule never runs crash cells. A GitHub job stops after 350 minutes and the kit runs cells one at a time, so start about four cells per run and cover the matrix across several runs.
+The kit runs cells one at a time, so run a few of them each time and cover the matrix over several runs.
 
 **Try a self-kill locally.** The local factory from the verify skill registers `runTurn` with the same retry policy as the deployed one, and its `runTurn` honors `crashAt`. Locally a turn ends at `waiting`, so stop after step 2, the check that the kill fired:
 
@@ -169,7 +166,7 @@ The points in `packages/pipeline/src/job/crash.ts` (`after-dispatch`, `after-rev
 
 ## §9.2 Webhook chaos
 
-A test in the normal CI suite covers this item. It runs under `pnpm test` with no Vercel account and no spend, and covers duplicate, out-of-order and missing GitHub deliveries.
+A test in the normal suite covers this item. It runs under `pnpm test` with no Vercel account and no spend, and covers duplicate, out-of-order and missing GitHub deliveries.
 
 ## §9.3 Both harnesses
 
@@ -202,13 +199,19 @@ pnpm exec tsx packages/pipeline/scripts/acceptance/cli.ts run wait-resume --loca
 pnpm exec tsx packages/pipeline/scripts/acceptance/cli.ts resume --state wait.json --local --stop-after 5
 ```
 
-**Run it in CI.** A GitHub job runs for at most 6 hours, so the 24-hour wait spans two runs.
+**Run it against the deployed factory.** The wait takes 24 hours, so split it into two runs. Your machine can be off between them.
 
-1. Start **Acceptance** with **Run workflow**. Set **scenarios** to `wait-resume` and clear **dry_run**. The run starts the job, sees the question, and parks. It saves `acceptance-state.json` as the artifact `acceptance-state` and succeeds with a notice that names its run id.
-2. After 24 hours, start **Acceptance** again with **resume_from** set to that run id. The run downloads the state, answers the question, and waits for the merge.
-3. If the second run starts too early, it succeeds with a notice and saves the state again. Start a third run later with **resume_from** set to the second run's id.
+1. Start the scenario with a deadline that is shorter than the wait. It starts the job, sees the question, saves its state, prints the resume time and exits 3.
 
-The artifact is kept for 7 days, so resume within that time.
+   ```sh
+   pnpm exec tsx packages/pipeline/scripts/acceptance/cli.ts run wait-resume --deadline 5h --state wait.json --i-understand-this-costs-money
+   ```
+
+2. After the resume time, go on from the saved state. It answers the question and waits for the merge. If it exits 75, it is too early: run it again later.
+
+   ```sh
+   pnpm exec tsx packages/pipeline/scripts/acceptance/cli.ts resume --state wait.json --i-understand-this-costs-money
+   ```
 
 - **Cost.** One small job. The factory stops the sandbox when the turn ends, so the wait costs almost nothing. The answer starts one more turn in the same sandbox.
 - **Time.** 24 hours of waiting, plus about 30 to 60 minutes of work across both runs.

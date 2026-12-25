@@ -57,7 +57,7 @@ const onDatabase = files.filter((file) => mentions(file, /\b(describeDb|freshDat
 const readsInOrder = onDatabase.filter((file) => mentions(file, /\b(readJob|readJobFeed)\b/));
 const cores = availableParallelism();
 if (onDatabase.length > 0 && !skipDatabase && !env.TEST_DATABASE_URL) {
-  console.error("The database suites need a Postgres server. Set TEST_DATABASE_URL to the direct Neon address (in CI: the repository secret of that name), or DATABASE_URL_UNPOOLED in .env.local. SKIP_DB_TESTS=1 skips them.");
+  console.error("The database suites need a Postgres server. Set TEST_DATABASE_URL to the direct Neon address, or DATABASE_URL_UNPOOLED in .env.local. SKIP_DB_TESTS=1 skips them.");
   process.exit(1);
 }
 if (onDatabase.length > 0 && !skipDatabase) env.TEST_TEMPLATE_DATABASE = database("create");

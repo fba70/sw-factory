@@ -13,9 +13,9 @@ This is the list of work that remains. [deployment.md](deployment.md) and [accep
 - [ ] **1.2 Decide about the license files.** Owner.
   `LICENSE` and `THIRD_PARTY_NOTICES.md` were deleted. The repo contains MIT code from Jan Marshal and from Render, and the MIT license says its text must stay with copies of that code. Recommended: restore both.
   Done when: the files are back, or you decided to leave them out.
-- [ ] **1.3 Give CI a test database.** Owner.
-  Make a separate Neon project or branch, never the production database. Then run `gh secret set TEST_DATABASE_URL --repo <github-owner>/<github-repo>` with its direct address.
-  Done when: the **CI** workflow is green on `main`. Run one CI job at a time: two runs on one Neon server can disturb each other.
+- [ ] **1.3 Run all checks on your machine.** Owner or Agent.
+  GitHub runs no tests for this repo. Run `pnpm run typecheck`, `pnpm run lint` and `pnpm test` before each push. The tests use the Neon server of `.env.local`, make their own databases there and delete them.
+  Done when: all three pass on the code you will deploy.
 - [ ] **1.4 Prove the sign-in mail.** Owner, then Agent if it fails.
   The code email did not arrive in the last local test. Nobody can sign in without it. Start `pnpm dev`, sign in at http://localhost:3001, and read the server log and the Nylas log.
   Done when: a code arrives in a real mailbox, not in spam, and signs you in. `pnpm run owner:code` is only the emergency way in, for the owner.
@@ -119,14 +119,11 @@ Do not change these before part 3 passes. The start values are choices, not meas
 
 ## 5. Finish
 
-- [ ] **5.1 Turn on the nightly check.** Owner. Costs money each night.
-  Set `ACCEPTANCE_ENABLED` and `ACCEPTANCE_NIGHTLY` to `true`.
-  Done when: one nightly run passed, or you decided not to pay for it.
-- [ ] **5.2 Prove a restore.** Owner.
+- [ ] **5.1 Prove a restore.** Owner.
   Done when: you restored the database to an earlier time in a separate Neon branch, and `pnpm run db:rebuild --check` passed on that branch.
-- [ ] **5.3 Invite the team.** Owner.
+- [ ] **5.2 Invite the team.** Owner.
   Done when: one invited person signed in and filed a job.
-- [ ] **5.4 Correct the docs.** Agent.
+- [ ] **5.3 Correct the docs.** Agent.
   Remove "has not yet run on a real Vercel project" from [architecture.md](architecture.md), [deployment.md](deployment.md) and [acceptance.md](acceptance.md), and from the `verify` skill. Fix each step of the guide where you had to guess.
   Done when: the docs describe what the real system does.
 

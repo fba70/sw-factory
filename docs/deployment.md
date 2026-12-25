@@ -190,7 +190,7 @@ This is the first run against the real platform. It starts real sandboxes in you
 2. Push a commit to `main`, or open **Deployments** and create a deployment from `main`.
 3. Follow the build log. The build makes the dashboard, then creates the tables in the database. The new version takes requests only after both succeed.
 
-From now on, each push to `main` deploys and migrates. A preview deployment never migrates. It also has no settings, so it does not start. That is intended.
+From now on, each push to `main` deploys and migrates. No tests run in GitHub or in the build, so run `pnpm run typecheck`, `pnpm run lint` and `pnpm test` on your machine before you push. A preview deployment never migrates. It also has no settings, so it does not start. That is intended.
 
 If the build is green but every page fails, open the project's **Logs**. A production server refuses to start when a sign-in setting, the owner's address or the direct database address is missing, and the log names it.
 
@@ -214,8 +214,6 @@ Do these before the first real ticket:
 3. **Live updates.** Open the board in two windows. A change in one shows in the other without a reload.
 4. **One small job.** File a one-line change in a test repository that has CI. It must reach a pull request. During the turn, its agent lines must appear on the job page.
 5. **Acceptance.** [acceptance.md](acceptance.md) runs whole jobs against the deployed factory, with crashes. It needs `FACTORY_OPS_SECRET`.
-
-Also set the GitHub Actions secret `TEST_DATABASE_URL`, so that CI can run the database tests. Give it a separate Neon project or branch, never the production database.
 
 ## Change something later
 

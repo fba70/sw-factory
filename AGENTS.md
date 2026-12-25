@@ -6,7 +6,7 @@ This file is a map. It holds the commands, the rules you cannot see from one fil
 
 ## Commands
 
-Run these before you call a change done. CI runs the same three in `.github/workflows/ci.yml`.
+Run these before you call a change done. Nothing runs them for you: GitHub runs no tests for this repo, and Vercel deploys a push without them.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -18,7 +18,6 @@ pnpm test            # Node's test runner; database suites run on Neon
 - A change to the dashboard, a server action, a live feed, auth or the turn pipeline also needs proof in the running app. The [verify skill](.claude/skills/verify/SKILL.md) starts a disposable local factory, drives it in Playwright as the owner, and checks the event log.
 - Run one file or one package with `pnpm test packages/core` or `pnpm test path/to/file.test.ts`. Do this while you work, and run the full suite at the end.
 - The Postgres suites use `TEST_DATABASE_URL`, or `DATABASE_URL_UNPOOLED` from `.env.local`. Each suite makes and drops its own `sf_test_…` database there. `SKIP_DB_TESTS=1 pnpm test` skips them.
-- In Claude Code, the stop hook in `.claude/settings.json` runs typecheck and lint when a TypeScript or JavaScript file changed. It blocks the session from stopping until both pass. It does not run tests.
 - `pnpm dev` runs the dashboard on http://localhost:3001 with the settings of `.env.local`; `pnpm dev 3005` uses another port. No timer runs in it, so use the verify skill to see a job run.
 - `pnpm run build:web` builds the in-sandbox driver bundle and then the dashboard.
 - Database: `pnpm run db:generate` after a schema change, then commit the SQL and `meta` under `packages/db/drizzle/`. `db:migrate`, `db:rebuild` and `db:reseal` need `DATABASE_URL_UNPOOLED`, the direct Neon address.
