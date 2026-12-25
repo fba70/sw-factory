@@ -9,7 +9,7 @@ const TIMEOUT_MS = 30_000;
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
 
 /**
- * The verify harness serves a fake GitHub on a loopback port. FACTORY_LOCAL_GITHUB_API_URL reaches it only off Render, with local
+ * The verify harness serves a fake GitHub on a loopback port. FACTORY_LOCAL_GITHUB_API_URL reaches it only off a deployment, with local
  * workflows requested, and at a loopback address, so a stray value on a deploy leaves every caller on api.github.com.
  */
 export function gitHubFetch(env: Record<string, string | undefined>, fetchFn: Fetch = fetch): Fetch {

@@ -75,7 +75,7 @@ export const ACTIVITY = {
   "attention.dismissed": (p) => ({ actor: p.by, action: "dismissed", attempt: p.attempt, detail: p.item_key }),
   "command.requested": (p) => ({ actor: p.by, action: "ran_command", attempt: null, detail: p.text }),
   "member.invited": (p) => ({ actor: p.by, action: "invited", attempt: null, detail: "" }),
-  "member.joined": (p) => ({ actor: p.github_login, action: "joined", attempt: null, detail: "" }),
+  "member.joined": (p) => ({ actor: p.by, action: "joined", attempt: null, detail: "" }),
   "member.removed": (p) => ({ actor: p.by, action: p.was === "invited" ? "revoked_invite" : "removed", attempt: null, detail: "" }),
   "settings.changed": (p) => ({ actor: p.by, action: "changed_settings", attempt: null, detail: describeSettingsChanges(p.changes) }),
   "repo.policy_changed": (p) => ({ actor: p.by, action: "changed_repo_policy", attempt: null, detail: describeRepoPolicyChanges(p.changes) }),

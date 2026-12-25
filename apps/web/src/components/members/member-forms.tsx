@@ -1,10 +1,10 @@
 "use client";
 
-import { CheckIcon, CopyIcon, EllipsisIcon, UserMinusIcon } from "lucide-react";
+import { EllipsisIcon, UserMinusIcon } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useRouter } from "next/navigation";
-import { createContext, type ReactNode, use, useEffect, useId, useState } from "react";
-import { LocalTime } from "@/components/local-time";
+import { createContext, type ReactNode, use, useId, useState } from "react";
+import { CopyButton } from "@/components/kit/copy-button";
 import {
   AlertDialog,
   AlertDialogClose,
@@ -25,44 +25,44 @@ import { invite, type InviteState, remove, type RemoveState } from "../../app/(d
 const easeOut = [0.23, 1, 0.32, 1] as const;
 const press = "transition-[color,background-color,box-shadow,scale] duration-150 ease-out active:scale-[0.97]";
 
-type Link = { login: string; path: string; expiresAt: string };
+type Made = Pick<Extract<InviteState, { kind: "invited" }>, "email" | "mailed" | "signInUrl">;
 
 /**
- * The link an invite just made, kept by login, so its panel always shows in that login's row however it was made: from the
- * invite field or from a row's New link. A token is shown only once, so the panel lives only in this page's memory.
+ * The invites this page just made, kept by address, so what happened to the mail shows in that address's row however it was
+ * made: from the invite field or from a row's button.
  */
-const FreshLinks = createContext<{ links: Partial<Record<string, Link>>; show: (link: Link) => void; forget: (login: string) => void }>({
-  links: {},
+const FreshInvites = createContext<{ made: Partial<Record<string, Made>>; show: (invite: Made) => void; forget: (email: string) => void }>({
+  made: {},
   show: () => {},
   forget: () => {},
 });
 
-export function InviteLinks({ children }: { children: ReactNode }) {
-  const [links, setLinks] = useState<Partial<Record<string, Link>>>({});
-  const show = (link: Link) => setLinks((current) => ({ ...current, [link.login]: link }));
-  const forget = (login: string) => setLinks(({ [login]: _gone, ...rest }) => rest);
-  return <FreshLinks value={{ links, show, forget }}>{children}</FreshLinks>;
+export function FreshInvitesProvider({ children }: { children: ReactNode }) {
+  const [made, setMade] = useState<Partial<Record<string, Made>>>({});
+  const show = (invite: Made) => setMade((current) => ({ ...current, [invite.email]: invite }));
+  const forget = (email: string) => setMade(({ [email]: _gone, ...rest }) => rest);
+  return <FreshInvites value={{ made, show, forget }}>{children}</FreshInvites>;
 }
 
-/** The result together with what it was sent for, so a refusal can clear once the field or the seat moves on. A failed request knows neither, so `login` is null and its error stays. */
-type Sent<S> = { result: S; login: string | null; version: string | null };
+/** The result together with what it was sent for, so a refusal can clear once the field or the seat moves on. A failed request knows neither, so `email` is null and its error stays. */
+type Sent<S> = { result: S; email: string | null; version: string | null };
 
-/** `typed`: the invite field holds a typed login, which a failure keeps; New link and Invite again hold nothing typed. */
+/** `typed`: the invite field holds a typed email, which a failure keeps; a row's button holds nothing typed. */
 function useInvite({ onInvited, typed }: { onInvited?: () => void; typed: boolean }) {
-  const { show } = use(FreshLinks);
+  const { show } = use(FreshInvites);
   const [requestId, setRequestId] = useState(() => crypto.randomUUID());
   const { state, pending, form } = useFormAction(
     async (previous: Sent<InviteState>, data: FormData): Promise<Sent<InviteState>> => {
       const result = await invite(previous.result, data);
       setRequestId(crypto.randomUUID());
       if (result.kind === "invited") {
-        show({ login: result.login, path: result.path, expiresAt: result.expiresAt });
+        show(result);
         onInvited?.();
       }
-      return { result, login: String(data.get("login") ?? ""), version: (data.get("version") as string | null) ?? null };
+      return { result, email: String(data.get("email") ?? ""), version: (data.get("version") as string | null) ?? null };
     },
-    { result: { kind: "idle" }, login: "", version: null },
-    (message) => ({ result: { kind: "error" as const, message }, login: null, version: null }),
+    { result: { kind: "idle" }, email: "", version: null },
+    (message) => ({ result: { kind: "error" as const, message }, email: null, version: null }),
     { typed },
   );
   return { requestId, sent: state, form, pending };
@@ -90,53 +90,38 @@ function RowError({ message }: { message: string }) {
   );
 }
 
-function InviteLink({ login, path, expiresAt }: Link) {
-  const [copied, setCopied] = useState(false);
+/** Says whether the mail went out. When it did not, the owner can send the address themselves: the link holds no secret. */
+function InviteOutcome({ email, mailed, signInUrl }: Made) {
   const reduce = useReducedMotion();
-  const link = new URL(path, window.location.origin).toString();
-  useEffect(() => {
-    if (!copied) return;
-    const timer = setTimeout(() => setCopied(false), 1_500);
-    return () => clearTimeout(timer);
-  }, [copied]);
   return (
     <motion.div
       animate={{ opacity: 1, y: 0 }}
       className="flex basis-full flex-col gap-2 rounded-xl border bg-card p-3 text-left"
-      data-invite-for={login}
+      data-invite-for={email}
+      data-mailed={mailed}
       initial={reduce ? false : { opacity: 0, y: 6 }}
       role="status"
       transition={{ duration: 0.2, ease: easeOut }}
     >
-      <span className="font-medium text-sm">Send this link to {login}. It is shown only now.</span>
-      <div className="flex gap-2">
-        <Input readOnly value={link} aria-label={`Invite link for ${login}`} data-testid="invite-link" className="font-mono text-xs" onFocus={(e) => e.currentTarget.select()} />
-        <Button
-          type="button"
-          variant="outline"
-          className={cn(press, "min-w-24 shrink-0")}
-          onClick={() => {
-            void navigator.clipboard.writeText(link).then(() => setCopied(true));
-          }}
-        >
-          {copied ? <CheckIcon className="text-success-foreground" /> : <CopyIcon />}
-          {copied ? "Copied" : "Copy"}
-        </Button>
-      </div>
-      <span className="text-muted-foreground text-xs tabular-nums">
-        It admits the GitHub account {login} once, until <LocalTime iso={new Date(expiresAt).toISOString()} format="date" />.
-      </span>
+      <span className="text-pretty font-medium text-sm">{mailed ? `Invite sent to ${email}.` : `The mail to ${email} could not be sent. Send them this link yourself.`}</span>
+      {mailed ? null : (
+        <div className="flex min-w-0 items-center gap-2">
+          <code className="min-w-0 flex-1 break-all rounded-md border bg-muted/40 px-2.5 py-1.5 font-mono text-xs">{signInUrl}</code>
+          <CopyButton text={signInUrl} label="Copy the sign-in link" className="shrink-0" />
+        </div>
+      )}
+      <span className="text-muted-foreground text-xs">They sign in with a code sent to that address.</span>
     </motion.div>
   );
 }
 
 export function InviteForm() {
   const id = useId();
-  const [login, setLogin] = useState("");
-  // The link shows in the new invite's row. Clearing the field means a second click cannot re-invite the login and void it.
-  const { requestId, sent, form, pending } = useInvite({ onInvited: () => setLogin(""), typed: true });
-  // A refusal is about the login that was sent: editing the field clears it.
-  const error = sent.result.kind === "error" && (sent.login === null || sent.login === login) ? sent.result.message : null;
+  const [email, setEmail] = useState("");
+  // The outcome shows in the new invite's row. Clearing the field means a second click cannot invite the address twice.
+  const { requestId, sent, form, pending } = useInvite({ onInvited: () => setEmail(""), typed: true });
+  // A refusal is about the email that was sent: editing the field clears it.
+  const error = sent.result.kind === "error" && (sent.email === null || sent.email === email) ? sent.result.message : null;
   return (
     <form {...form} className="flex flex-col gap-3" aria-label="Invite a member">
       <input type="hidden" name="requestId" value={requestId} />
@@ -145,14 +130,15 @@ export function InviteForm() {
           <Input
             aria-describedby={error ? `${id}-error` : undefined}
             aria-invalid={error ? true : undefined}
-            aria-label="GitHub login"
+            aria-label="Email"
             autoComplete="off"
-            name="login"
-            onChange={(event) => setLogin(event.target.value)}
-            placeholder="GitHub login, like hubot"
+            inputMode="email"
+            name="email"
+            onChange={(event) => setEmail(event.target.value)}
+            placeholder="Email, like mona@example.com"
             required
             spellCheck={false}
-            value={login}
+            value={email}
           />
           {error ? (
             <p className="px-0.5 text-destructive-foreground text-xs" id={`${id}-error`}>
@@ -160,7 +146,7 @@ export function InviteForm() {
             </p>
           ) : null}
         </div>
-        <Button className={press} disabled={pending || !login.trim()} type="submit">
+        <Button className={press} disabled={pending || !email.trim()} type="submit">
           {pending ? <Spinner /> : null}
           Invite
         </Button>
@@ -170,26 +156,25 @@ export function InviteForm() {
 }
 
 /**
- * A seat's invite controls and their result: New link and Revoke on an open invite, Invite again on a removed seat. The
- * buttons sit in the row's action group, and the link panel takes the row's full width below. Each sends the seat version
+ * A seat's invite controls and their result: Invite again and Revoke on an open invite, Invite again on a removed seat. The
+ * buttons sit in the row's action group, and the outcome takes the row's full width below. Each sends the seat version
  * the row shows, so a tab that missed a change in another tab is refused instead of undoing it. The row has one result
  * slot: the latest action's result replaces the other's.
  */
-export function InviteActions({ login, version, removed }: { login: string; version: number; removed: boolean }) {
-  const { links } = use(FreshLinks);
+export function InviteActions({ email, version, removed }: { email: string; version: number; removed: boolean }) {
+  const { made } = use(FreshInvites);
   const { requestId, sent, form, pending } = useInvite({ typed: false });
   const [confirming, setConfirming] = useState(false);
   const [revoking, setRevoking] = useState(false);
   const [latest, setLatest] = useState<"invite" | "revoke">("invite");
-  const link = links[login];
-  const result = sent.login === null || sent.version === String(version) ? sent.result : { kind: "idle" as const };
-  const verb = removed ? "Invite again" : "New link";
+  const fresh = made[email];
+  const result = sent.email === null || sent.version === String(version) ? sent.result : { kind: "idle" as const };
   return (
     <>
       <div className="ms-11 flex flex-wrap items-center gap-1.5 sm:ms-auto">
         <Button type="button" variant="outline" size="sm" className={cn(press, "min-w-[5.5rem]")} disabled={pending} onClick={() => setConfirming(true)}>
           {pending ? <Spinner /> : null}
-          {verb}
+          Invite again
         </Button>
         {removed ? null : (
           <Button className={press} onClick={() => setRevoking(true)} size="sm" variant="outline">
@@ -198,13 +183,13 @@ export function InviteActions({ login, version, removed }: { login: string; vers
         )}
       </div>
       {/* Outside the button group, so its result takes the row's full width below and the buttons keep their place. */}
-      {removed ? null : <RemoveDialog login={login} version={version} state="invited" open={revoking} onOpenChange={setRevoking} showsResult={latest === "revoke"} onSend={() => setLatest("revoke")} />}
+      {removed ? null : <RemoveDialog email={email} version={version} state="invited" open={revoking} onOpenChange={setRevoking} showsResult={latest === "revoke"} onSend={() => setLatest("revoke")} />}
       <AlertDialog open={confirming} onOpenChange={setConfirming}>
         <AlertDialogPopup>
           <AlertDialogHeader>
-            <AlertDialogTitle>{removed ? `Invite ${login} again?` : `Make a new link for ${login}?`}</AlertDialogTitle>
+            <AlertDialogTitle>Invite {email} again?</AlertDialogTitle>
             <AlertDialogDescription>
-              {removed ? `${login} gets a new link that admits them once. It is shown only once.` : `The link you sent ${login} stops working at once. The new one is shown only once.`}
+              They get another mail, and seven new days to sign in.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <form
@@ -215,17 +200,17 @@ export function InviteActions({ login, version, removed }: { login: string; vers
               setConfirming(false);
             }}
           >
-            <input type="hidden" name="login" value={login} />
+            <input type="hidden" name="email" value={email} />
             <input type="hidden" name="requestId" value={requestId} />
             <input type="hidden" name="version" value={version} />
             <AlertDialogFooter>
-              <AlertDialogClose render={<Button variant="ghost" />}>{removed ? "Cancel" : "Keep the old link"}</AlertDialogClose>
-              <Button type="submit">{verb}</Button>
+              <AlertDialogClose render={<Button variant="ghost" />}>Cancel</AlertDialogClose>
+              <Button type="submit">Invite again</Button>
             </AlertDialogFooter>
           </form>
         </AlertDialogPopup>
       </AlertDialog>
-      {link && !removed ? <InviteLink {...link} /> : null}
+      {fresh && !removed ? <InviteOutcome {...fresh} /> : null}
       {latest === "invite" && result.kind === "stale" ? <StaleNotice message={result.message} /> : null}
       {latest === "invite" && result.kind === "error" ? <RowError message={result.message} /> : null}
     </>
@@ -233,13 +218,13 @@ export function InviteActions({ login, version, removed }: { login: string; vers
 }
 
 const REMOVE_COPY = {
-  invited: { button: "Revoke", title: "Revoke the invite", body: "The link stops working. You can invite this login again later." },
+  invited: { button: "Revoke", title: "Revoke the invite", body: "They can no longer sign in with this invite. You can invite this address again later." },
   active: { button: "Remove", title: "Remove the member", body: "They are signed out now and cannot sign in again. Every job they drive is handed back to the agent." },
 } as const;
 
 /** `showsResult` is false once another action in the same row ran later, so the row shows only the latest result. */
 function RemoveDialog({
-  login,
+  email,
   version,
   state,
   open,
@@ -247,7 +232,7 @@ function RemoveDialog({
   showsResult = true,
   onSend,
 }: {
-  login: string;
+  email: string;
   version: number;
   state: keyof typeof REMOVE_COPY;
   open: boolean;
@@ -255,19 +240,19 @@ function RemoveDialog({
   showsResult?: boolean;
   onSend?: () => void;
 }) {
-  const { forget } = use(FreshLinks);
+  const { forget } = use(FreshInvites);
   const [requestId] = useState(() => crypto.randomUUID());
   const { state: sent, form: removeForm } = useFormAction(
     async (previous: Sent<RemoveState>, data: FormData): Promise<Sent<RemoveState>> => {
       const result = await remove(previous.result, data);
-      if (result.kind === "removed") forget(login);
-      return { result, login, version: (data.get("version") as string | null) ?? null };
+      if (result.kind === "removed") forget(email);
+      return { result, email, version: (data.get("version") as string | null) ?? null };
     },
-    { result: { kind: "idle" }, login, version: null },
-    (message) => ({ result: { kind: "error" as const, message }, login: null, version: null }),
+    { result: { kind: "idle" }, email, version: null },
+    (message) => ({ result: { kind: "error" as const, message }, email: null, version: null }),
     { typed: false },
   );
-  const result = sent.login === null || sent.version === String(version) ? sent.result : { kind: "idle" as const };
+  const result = sent.email === null || sent.version === String(version) ? sent.result : { kind: "idle" as const };
   const copy = REMOVE_COPY[state];
   return (
     <>
@@ -275,7 +260,7 @@ function RemoveDialog({
         <AlertDialogPopup>
           <AlertDialogHeader>
             <AlertDialogTitle>
-              {copy.title} for {login}?
+              {copy.title} for {email}?
             </AlertDialogTitle>
             <AlertDialogDescription>{copy.body}</AlertDialogDescription>
           </AlertDialogHeader>
@@ -287,7 +272,7 @@ function RemoveDialog({
               removeForm.onSubmit(event);
             }}
           >
-            <input type="hidden" name="login" value={login} />
+            <input type="hidden" name="email" value={email} />
             <input type="hidden" name="requestId" value={requestId} />
             <input type="hidden" name="version" value={version} />
             <AlertDialogFooter>
@@ -306,12 +291,12 @@ function RemoveDialog({
 }
 
 /** The ellipsis menu on a member's row. Its one item asks before it removes. */
-export function MemberMenu({ login, version }: { login: string; version: number }) {
+export function MemberMenu({ email, version }: { email: string; version: number }) {
   const [open, setOpen] = useState(false);
   return (
     <>
       <Menu>
-        <MenuTrigger render={<Button aria-label={`Actions for ${login}`} className={cn("col-start-2 row-start-1 justify-self-end sm:col-start-auto sm:row-start-auto", press)} size="icon-sm" variant="ghost" />}>
+        <MenuTrigger render={<Button aria-label={`Actions for ${email}`} className={cn("col-start-2 row-start-1 justify-self-end sm:col-start-auto sm:row-start-auto", press)} size="icon-sm" variant="ghost" />}>
           <EllipsisIcon />
         </MenuTrigger>
         <MenuPopup align="end" className="w-52">
@@ -321,7 +306,7 @@ export function MemberMenu({ login, version }: { login: string; version: number 
           </MenuItem>
         </MenuPopup>
       </Menu>
-      <RemoveDialog login={login} version={version} state="active" open={open} onOpenChange={setOpen} />
+      <RemoveDialog email={email} version={version} state="active" open={open} onOpenChange={setOpen} />
     </>
   );
 }
@@ -335,13 +320,13 @@ export function SeatList({ label, children }: { label: string; children: React.R
   );
 }
 
-export function SeatRow({ login, state, children }: { login: string; state: string; children: React.ReactNode }) {
+export function SeatRow({ email, state, children }: { email: string; state: string; children: React.ReactNode }) {
   const reduce = useReducedMotion();
   return (
     <motion.li
       animate={{ opacity: 1, height: "auto" }}
       className="overflow-hidden border-b last:border-b-0"
-      data-login={login}
+      data-email={email}
       data-state={state}
       exit={{ opacity: 0, height: 0 }}
       initial={reduce ? false : { opacity: 0, height: 0 }}

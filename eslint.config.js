@@ -145,7 +145,7 @@ export default defineConfig([
   },
   {
     files: ["apps/web/src/services.ts"],
-    rules: { "no-restricted-imports": webImports({ name: "@factory/sandbox", importNames: ["SandboxClient"], message: WEB_SANDBOX }) },
+    rules: { "no-restricted-imports": webImports({ name: "@factory/sandbox", importNames: ["SandboxClient", "connectPlatform", "connectOperator"], message: WEB_SANDBOX }) },
   },
   {
     files: ["apps/web/src/lens/local-lens.ts"],

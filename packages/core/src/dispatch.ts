@@ -68,7 +68,7 @@ const LONE_RUN_SCHEMA_WAIT_MS = 2 * 60_000;
 export const SCHEMA_WAIT_SHARE = 0.25;
 
 /**
- * How long a task waits for the schema its build expects: 30 s for a task Render retries or a schedule runs again, and
+ * How long a task waits for the schema its build expects: 30 s for a task the platform retries or a schedule runs again, and
  * 2 min for a task with neither, never more than a quarter of the task's timeout.
  */
 export const schemaWaitMs = (task: TaskName): number =>
@@ -86,16 +86,16 @@ export const runLifetimeMs = (task: TaskName) => {
   return (1 + maxRetries) * TASK_TIMEOUT_SECONDS[task] * 1_000 + waits.reduce((sum, w) => sum + w, 0);
 };
 
-const RENDER_QUEUE_SLACK_MS = 24 * 3_600_000;
+const QUEUE_SLACK_MS = 24 * 3_600_000;
 
-export const TASK_ATTEMPT_RETENTION_MS = Math.max(...(Object.keys(RETRY) as TaskName[]).map(runLifetimeMs)) + RENDER_QUEUE_SLACK_MS;
+export const TASK_ATTEMPT_RETENTION_MS = Math.max(...(Object.keys(RETRY) as TaskName[]).map(runLifetimeMs)) + QUEUE_SLACK_MS;
 
-/** `n` counts from 1; Render runs a task 1 + maxRetries times. */
+/** `n` counts from 1; the platform runs a task 1 + maxRetries times. */
 export const taskAttempt = (task: TaskName, runId: string, n: number): TaskAttempt => ({ runId, last: n > RETRY[task].maxRetries });
 
 export type KickReason = { cause: "intent" | "turn" | "pr" | "claim" | "slot" | "wake" | "hint" | "command"; id: string };
 
-/** One advanceJob run per reason: Render returns the first run for a repeated key. */
+/** One advanceJob run per reason: the platform returns the first run for a repeated key. */
 export const kickKey = (job: JobId, r: KickReason): string => `advanceJob:${job}:${r.cause}:${r.id}`;
 
 export const connectSlackKey = (savedAt: Date): string => `connectSlack:${savedAt.getTime()}`;
@@ -150,8 +150,8 @@ export function wakeKick(wakeAt: Date, now: Date): KickReason {
   return { cause: "wake", id: rekick > 0 ? `${wakeAt.getTime()}+${rekick}` : String(wakeAt.getTime()) };
 }
 
-/** A local `render workflows dev` server, and the verify harness's fake GitHub, are reached only off Render, where Render's own `RENDER` variable is unset. */
-export const localWorkflowsRequested = (env: Record<string, string | undefined>): boolean => !env.RENDER && env.RENDER_USE_LOCAL_DEV === "true";
+/** The local workflow server and the verify harness's fake services are reached only off a deployment. Render sets `RENDER` and Vercel sets `VERCEL` in every deployed process. */
+export const localWorkflowsRequested = (env: Record<string, string | undefined>): boolean => !env.RENDER && !env.VERCEL && env.FACTORY_LOCAL_DEV === "true";
 
 const MAX_RUNNING_SETTING = "FACTORY_MAX_RUNNING_JOBS";
 export const DEFAULT_MAX_RUNNING = 3;

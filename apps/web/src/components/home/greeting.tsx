@@ -12,13 +12,13 @@ const HELLO: Record<DayPart, string> = { night: "Hello", morning: "Good morning"
  * The server cannot know the owner's clock, so it says Hello and the browser swaps in the part of the day. The fade-in
  * is CSS, so the greeting shows before hydration and with scripts off.
  */
-export function Greeting({ login, busy = false }: { login: string; busy?: boolean }) {
+export function Greeting({ email, busy = false }: { email: string; busy?: boolean }) {
   const hello = useSyncExternalStore(noSubscribe, () => HELLO[dayPartAt(new Date().getHours())], () => "Hello");
   return (
     <div className="mb-8 flex animate-in flex-col items-center gap-5 text-center duration-400 ease-out fade-in slide-in-from-bottom-2 motion-reduce:animate-none">
       <GooOrb size={48} busy={busy} />
       <h2 className="text-balance font-medium text-2xl tracking-tight md:text-[1.875rem] md:leading-tight">
-        {hello}, {login}
+        {hello}, {email.split("@")[0]}
       </h2>
     </div>
   );

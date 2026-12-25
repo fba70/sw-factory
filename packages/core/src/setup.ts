@@ -9,7 +9,7 @@ export function baseSnapshotPhase(state: SnapshotBuildState | null): BaseSnapsho
 }
 
 export interface SetupFacts {
-  passkey: boolean;
+  gitHubAccount: boolean;
   keyBackedUp: boolean;
   gitHubApp: boolean;
   webhookSecret: boolean;
@@ -25,7 +25,7 @@ export interface SetupFacts {
 /** A source connection as setup sees it: never saved, saved and being checked, refused, or working. */
 export type SourceSetupState = "none" | "connecting" | "connected" | "failed";
 
-export type SetupStepId = "sign_in" | "passkey" | "backup_key" | "github_app" | "install_app" | "provider" | "base_snapshot" | "repo" | "first_job" | "linear" | "slack";
+export type SetupStepId = "sign_in" | "github_account" | "backup_key" | "github_app" | "install_app" | "provider" | "base_snapshot" | "repo" | "first_job" | "linear" | "slack";
 export type SetupStepState = "done" | "todo";
 
 export interface SetupStep {
@@ -71,15 +71,28 @@ const LINEAR: Record<SourceSetupState, Progress> = {
 
 const STEPS: readonly { id: SetupStepId; title: string; href?: string; action?: string; optional?: boolean; progress: (facts: SetupFacts) => Progress }[] = [
   { id: "sign_in", title: "Sign in as the owner", progress: () => ({ state: "done" }) },
-  { id: "passkey", title: "Add a passkey", href: "/settings/account", action: "Add passkey", progress: (facts) => doneWhen(facts.passkey, "It signs you in when GitHub is unavailable.") },
+  {
+    id: "github_account",
+    title: "Connect your GitHub account",
+    href: "/settings/account",
+    action: "Connect GitHub",
+    progress: (facts) => doneWhen(facts.gitHubAccount, "It proves which GitHub user you are, so the GitHub App is created under your account."),
+  },
   {
     id: "backup_key",
     title: "Back up the encryption key",
     href: "/setup/encryption-key",
     action: "Back up key",
-    progress: (facts) => doneWhen(facts.keyBackedUp, "Render keeps the only copy. Without it, every sealed credential is lost."),
+    progress: (facts) => doneWhen(facts.keyBackedUp, "The deployment holds the only copy. Without it, every sealed credential is lost."),
   },
-  { id: "github_app", title: "Create the GitHub App", href: "/setup/github-app", action: "Create GitHub App", progress: (facts) => doneWhen(facts.gitHubApp, "The factory pushes branches and opens PRs as this App.") },
+  {
+    id: "github_app",
+    title: "Create the GitHub App",
+    href: "/setup/github-app",
+    action: "Create GitHub App",
+    progress: (facts) =>
+      facts.gitHubApp || facts.gitHubAccount ? doneWhen(facts.gitHubApp, "The factory pushes branches and opens PRs as this App.") : { state: "todo", detail: "Connect your GitHub account first.", blocked: true },
+  },
   {
     id: "install_app",
     title: "Install the App on repositories",
@@ -93,9 +106,9 @@ const STEPS: readonly { id: SetupStepId; title: string; href?: string; action?: 
     title: "Connect a provider",
     href: "/settings/harnesses",
     action: "Connect provider",
-    progress: (facts) => doneWhen(facts.providerConnected || facts.serverKey, "An API key or a subscription login, or ANTHROPIC_API_KEY on factory-web."),
+    progress: (facts) => doneWhen(facts.providerConnected || facts.serverKey, "An API key or a subscription login, or ANTHROPIC_API_KEY in the deployment."),
   },
-  { id: "base_snapshot", title: "Wait for the base Render sandbox snapshot", href: "/health", action: "Open Health", progress: (facts) => BASE_SNAPSHOT[facts.baseSnapshot] },
+  { id: "base_snapshot", title: "Wait for the base sandbox snapshot", href: "/health", action: "Open Health", progress: (facts) => BASE_SNAPSHOT[facts.baseSnapshot] },
   { id: "repo", title: "Add a repository", href: "/repos", action: "Add repository", progress: (facts) => doneWhen(facts.enabledRepo, "Any repository the GitHub App is installed on.") },
   { id: "first_job", title: "File the first job", href: "/", action: "File a job", progress: (facts) => doneWhen(facts.anyJob, "Describe a task on the dashboard home.") },
   { id: "linear", title: "Connect Linear", href: "/setup/linear", action: "Connect Linear", optional: true, progress: (facts) => LINEAR[facts.linear] },

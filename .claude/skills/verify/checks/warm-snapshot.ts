@@ -1,24 +1,19 @@
 import { parseRecipe, RECIPE_PATH } from "@factory/core";
 import { createDatabase, recipeHashOf } from "@factory/db";
-import { $ } from "bun";
-import { sql as raw } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import type { Locator, Page } from "playwright";
+import { rows } from "../scripts/db";
 import { openDashboard, reposPath } from "../scripts/drive";
 import { serveFakeGitHub } from "../scripts/fake-github";
+import { needsPipeline, runDir, runEnv } from "../scripts/run";
 
-const db = join(import.meta.dir, "../scripts/db.sh");
-const runDir = process.env.VERIFY_RUN_DIR ?? join(import.meta.dir, "../../../../.verify/current");
-const env = Object.fromEntries(
-  readFileSync(join(runDir, "env"), "utf8")
-    .split("\n")
-    .flatMap((line) => (line.includes("=") ? [[line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]] : [])),
-);
-if (!env.DATABASE_URL) throw new Error(`${runDir}/env has no DATABASE_URL`);
-/** db.sh reads only, so the seeded rows go through a connection of the check's own. */
-const database = createDatabase(env.DATABASE_URL, 1);
+needsPipeline("warm-snapshot");
+
+/** db.ts reads only, so the seeded rows go through a connection of the check's own. */
+const database = createDatabase(runEnv().DATABASE_URL ?? "", 1);
 const repo = `acme/warm-${randomUUID().slice(0, 6)}`;
 const recipeText = JSON.stringify({ setup: ["true"], checks: {} });
 const parsed = parseRecipe(recipeText);
@@ -26,8 +21,7 @@ if (!parsed.ok) throw new Error(`the check's recipe must parse: ${parsed.error}`
 const hash = recipeHashOf(parsed.recipe);
 const key = (c: string) => c.repeat(64);
 
-const rows = async (query: string) => (await $`${db} rows ${query}`.text()).trim();
-const sql = async (query: string) => void (await database.db.execute(raw.raw(query)));
+const sql = async (query: string) => void (await database.pool.query(query));
 const check = (ok: boolean, message: string) => {
   if (!ok) throw new Error(message);
 };
@@ -38,7 +32,7 @@ async function reloadUntil(page: Page, region: Locator, text: string, timeoutMs 
     await page.goto(reposPath(repo));
     if (await region.getByText(text).isVisible()) return;
     if (Date.now() > deadline) throw new Error(`${repo} never showed ${JSON.stringify(text)}; it reads ${JSON.stringify(await region.textContent())}`);
-    await Bun.sleep(1_000);
+    await sleep(1_000);
   }
 }
 
@@ -104,17 +98,17 @@ try {
   await capture("05-stale", `section[aria-label="Warm snapshot of ${repo}"]`);
   note({ step: "a ready row built on an older base reads stale, and jobs use the base", currentBase: currentBase.slice(0, 12), olderBase: olderBase.slice(0, 12) });
 
-  const log = join(runDir, "logs/workflows.log");
-  const refusals = async () => (await $`grep -c "a scratch workspace has no access" ${log}`.nothrow().quiet().text()).trim();
-  const before = Number(await refusals());
+  const log = join(runDir(), "logs/workflows.log");
+  const refusals = () => (existsSync(log) ? readFileSync(log, "utf8").split("a scratch workspace has no access").length - 1 : 0);
+  const before = refusals();
   await page.getByRole("button", { name: `Rebuild warm snapshot of ${repo}` }).click();
   await page.getByRole("status").getByText(`Rebuilding ${repo}'s warm snapshot.`).waitFor();
   await capture("06-rebuild", "main");
   const deadline = Date.now() + 30_000;
   let after = before;
   while (Date.now() < deadline && after <= before) {
-    after = Number(await refusals());
-    if (after <= before) await Bun.sleep(1_000);
+    after = refusals();
+    if (after <= before) await sleep(1_000);
   }
   check(after > before, "the local buildWarmSnapshot run never answered the Rebuild");
   const refused = `${after - before} new refusal(s) after ${before}`;

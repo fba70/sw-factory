@@ -40,9 +40,9 @@ describeDb("ingest a Linear issue", () => {
     await seedRepo(pg.db, web);
     await seedRepo(pg.db, api);
     await pg.db.insert(schema.repos).values({ fullName: archived, enabled: false });
-    await pg.db.insert(schema.users).values({ id: "owner1", name: "Octo Cat", email: "octocat@example.test", githubLogin: "octocat" });
+    await pg.db.insert(schema.users).values({ id: "owner1", name: "Octo Cat", email: "octocat@example.test" });
     await pg.db.insert(schema.accounts).values({ id: "acc1", userId: "owner1", providerId: "github", accountId: "583231" });
-    await pg.db.insert(schema.ownerBinding).values({ githubId: "583231", githubLogin: "octocat" });
+    await pg.db.insert(schema.ownerBinding).values({ userId: "owner1", email: "octocat@example.test" });
     await linkIdentity(pg.db, "owner1", { provider: "linear", externalId: owner.id, workspaceId: linear.organization.id, displayName: owner.name }, linkRequestId());
   });
   afterAll(async () => {

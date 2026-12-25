@@ -3,7 +3,6 @@ import { listConnections, listRepos, loadSettings } from "@factory/db";
 import { GitBranchIcon } from "lucide-react";
 import Link from "next/link";
 import { randomUUID } from "node:crypto";
-import { RenderCredit } from "@/components/brand/render-credit";
 import { Greeting } from "@/components/home/greeting";
 import { homeSetupStep } from "@/components/home/home-model";
 import { NeedsYouLink } from "@/components/home/needs-you-link";
@@ -34,12 +33,11 @@ export default async function Home() {
       <section aria-label="New job" className="flex flex-col">
         {enabled.length > 0 ? (
           <>
-            <NewJobForm submissionId={randomUUID()} login={me.login} repos={enabled} connected={connected} preset={workspaceHarness(settings)} configure={mayChangeSettings} notice={notice} />
-            <RenderCredit className="mt-8 self-center text-center text-[11px] text-muted-foreground">Agents run in Render sandboxes, orchestrated by Render Workflows.</RenderCredit>
+            <NewJobForm submissionId={randomUUID()} email={me.email} repos={enabled} connected={connected} preset={workspaceHarness(settings)} configure={mayChangeSettings} notice={notice} />
           </>
         ) : (
           <>
-            <Greeting login={me.login} />
+            <Greeting email={me.email} />
             {notice}
             <EmptyPane icon={GitBranchIcon} title="No repository to work on" body={mayChangeSettings ? <>Add one on the <Link href="/repos" className="text-foreground underline underline-offset-4">Repositories</Link> page.</> : "Ask the owner to add one."} />
           </>

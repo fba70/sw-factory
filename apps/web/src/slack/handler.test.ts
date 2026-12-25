@@ -31,16 +31,16 @@ describeDb("the slack routes", () => {
     slack = new FakeSlack();
     await seedRepo(pg.db, RepoFullName.parse(REPO));
     await pg.db.insert(schema.users).values([
-      { id: "owner1", name: "Octo Cat", email: "octocat@example.test", githubLogin: "octocat" },
-      { id: "mona1", name: "Mona", email: "mona@example.test", githubLogin: "monalisa" },
+      { id: "owner1", name: "Octo Cat", email: "octocat@example.test" },
+      { id: "mona1", name: "Mona", email: "mona@example.test" },
     ]);
     await pg.db.insert(schema.accounts).values([
       { id: "acc-owner", userId: "owner1", providerId: "github", accountId: "583231" },
       { id: "acc-mona", userId: "mona1", providerId: "github", accountId: "583999" },
     ]);
-    await pg.db.insert(schema.ownerBinding).values({ githubId: "583231", githubLogin: "octocat" });
-    await inviteMember(pg.db, { login: "monalisa", by: actorOf("owner1"), requestId: randomUUID(), ownerLogin: "octocat", now: new Date() });
-    await joinMember(pg.db, { login: "monalisa", githubId: "583999", githubLogin: "monalisa", atVersion: 1 });
+    await pg.db.insert(schema.ownerBinding).values({ userId: "owner1", email: "octocat@example.test" });
+    await inviteMember(pg.db, { email: "mona@example.test", by: actorOf("owner1"), requestId: randomUUID(), ownerEmail: "octocat@example.test", now: new Date() });
+    await joinMember(pg.db, { email: "mona@example.test", userId: "mona1", atVersion: 1 });
     const identity = { workspaceId: slack.team.id };
     await linkIdentity(pg.db, "owner1", { provider: "slack", externalId: OWNER_SLACK, displayName: "Octo Cat", ...identity }, linkRequestId());
     await linkIdentity(pg.db, "mona1", { provider: "slack", externalId: MONA_SLACK, displayName: "Mona", ...identity }, linkRequestId());
@@ -225,7 +225,7 @@ describeDb("the slack routes", () => {
   });
 
   test("a removed member's Slack link stops acting on the next request", async () => {
-    await removeMember(pg.db, { login: "monalisa", by: actorOf("owner1"), requestId: randomUUID(), now: new Date() });
+    await removeMember(pg.db, { email: "mona@example.test", by: actorOf("owner1"), requestId: randomUUID(), now: new Date() });
     await send("interactions", slack.blockAction(MONA_SLACK, { action_id: "factory:file", value: "cmd/4.4.dd" }, values("After removal")));
     expect(JSON.stringify(slack.responses.at(-1)?.body)).toContain("Link your account");
     expect(await jobsOf("cmd/4.4.dd")).toEqual([]);

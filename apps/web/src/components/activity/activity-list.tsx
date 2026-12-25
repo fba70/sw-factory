@@ -80,7 +80,7 @@ export type ActivityEntry = Activity & { subject?: ActivitySubject };
 function Subject({ entry }: { entry: ActivityEntry }) {
   const { subject } = entry;
   if (subject === undefined) return "this job";
-  if (subject.kind === "member") return entry.action === "joined" ? null : <span className="font-medium text-foreground">{subject.login}</span>;
+  if (subject.kind === "member") return entry.action === "joined" ? null : <span className="font-medium text-foreground">{subject.email}</span>;
   if (subject.kind === "settings") return <span className="font-medium text-foreground">settings</span>;
   if (subject.kind === "repo") return <span className="font-mono font-medium text-foreground">{subject.repo}</span>;
   if (subject.kind === "account") return null;

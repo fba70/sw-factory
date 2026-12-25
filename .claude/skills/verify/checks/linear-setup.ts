@@ -1,11 +1,12 @@
-import { $ } from "bun";
-import { join } from "node:path";
+import { rows } from "../scripts/db";
 import { openDashboard } from "../scripts/drive";
 import { seedEnabledRepo, serveFakeLinear } from "../scripts/fake-linear";
 import { clearSources, setSeededRepo } from "../scripts/fresh-state";
+import { OWNER_EMAIL } from "../scripts/people";
+import { needsPipeline } from "../scripts/run";
 
-const db = join(import.meta.dir, "../scripts/db.sh");
-const rows = async (query: string) => (await $`${db} rows ${query}`.text()).trim();
+needsPipeline("linear-setup");
+
 const REPO = "acme/linear-verify";
 const API_KEY = "lin_api_verify";
 
@@ -64,7 +65,7 @@ try {
   fake.scripted.set("Viewer", Array.from({ length: 60 }, () => down));
   await save({ apiKey: API_KEY, defaultRepo: REPO });
   for (let i = 0; i < 30 && !fake.calls.some((c) => c.operation === "Viewer"); i++) await page.waitForTimeout(500);
-  // Locally a run carries no task run id, so its first attempt counts as its last; on Render the run is retried twice first,
+  // Locally a run carries no task run id, so its first attempt counts as its last; on the platform the run is retried twice first,
   // which connect-linear.test.ts covers.
   // The refused key above already left the state failed, so wait for this save's own reason.
   const failureLine = page.locator("[data-linear-failure]");
@@ -125,7 +126,7 @@ try {
   expect((await rows("select count(*) from events where stream = 'source:linear' and payload::text like '%lin_api%'")) === "0", "no source.saved names the key");
   await page.goto("/activity");
   const activity = (await page.getByRole("list", { name: "Activity" }).innerText()).split("\n");
-  expect(activity.some((row) => row.startsWith("octocat saved the connection to Linear")), "/activity shows octocat saved the connection to Linear");
+  expect(activity.some((row) => row.startsWith(`${OWNER_EMAIL} saved the connection to Linear`)), "/activity shows the owner saved the connection to Linear");
   await owner.capture("07-activity-linear-saved", "main");
 
   if (failures.length) throw new Error(failures.join("\n"));

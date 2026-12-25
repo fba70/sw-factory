@@ -60,7 +60,7 @@ Constraints the shape must honor:
 export async function createJob(form: FormData): Promise<never> {
   const owner = await requirePrincipal();
   const draft = NewJobForm.parse(Object.fromEntries(form));      // { submissionId: uuid, task: string }
-  const claimed = await claimJob(db().db, { source: "dashboard", externalId: draft.submissionId, task: draft.task, repo: config().demoRepo, by: owner.login });
+  const claimed = await claimJob(db().db, { source: "dashboard", externalId: draft.submissionId, task: draft.task, repo: config().demoRepo, by: owner.actor });
   await dispatchTurn(db().db, tasks(), claimed.turn);              // startTask runTurn, key runTurn:<turn>:1, then turn.dispatched
   redirect(`/jobs/${encodeURIComponent(claimed.job)}`);
 }
@@ -1397,7 +1397,7 @@ Acceptance source for every row: the step 6 owner, checked by the unit's tests (
 | `eslint.config.js`: web may not import `append` | It may not import `append`, `appendTurnLines`, `recordTurnFact` or `moveStage`. A local rule, `factory/actions-require-principal`, makes the first statement of every exported function in a `"use server"` module `await requirePrincipal()` or `await requireCan("<action>")` (the sign-in action is exempt) | The action gate is enforced by the build. A request-level test would need module mocks that leak across bun's single test process |
 | Stop | Not built | Phase 1 has no path from the web to a sandbox control; `host.control` is Workflow-side only |
 | — | `revivalDecision(db, tasks, turn)` in `db/dispatch.ts` returns the decision `reviveTurn` acts on | The page needs the decision without the dispatch |
-| — | `apps/workflows/src/dev/local.ts`: `render workflows dev -- bun apps/workflows/src/dev/local.ts` runs the real `runTurn` on a local database, with `LocalSandboxApi` and the recorded ACP fixture | The live check drives the dashboard end to end on a laptop; the web reaches it through the Render SDK with `RENDER_USE_LOCAL_DEV=true` |
+| — | `apps/workflows/src/dev/local.ts`: `render workflows dev -- bun apps/workflows/src/dev/local.ts` runs the real `runTurn` on a local database, with `LocalSandboxApi` and the recorded ACP fixture | The live check drives the dashboard end to end on a laptop; the web reaches it through the workflow SDK with `FACTORY_LOCAL_DEV=true` |
 
 Guard breaks run once for this unit (each reverted at once):
 

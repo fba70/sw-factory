@@ -20,7 +20,7 @@ mockModule(import.meta.resolve("../../app/(dashboard)/settings/members/actions")
 mockModule(import.meta.resolve("next/navigation"), ({ ...navigation, useRouter: () => (faking ? { refresh: () => {} } : navigation.useRouter()) }));
 
 const { act, cleanup, fireEvent, render, within } = await import("@testing-library/react");
-const { InviteActions, InviteLinks } = await import("./member-forms");
+const { InviteActions, FreshInvitesProvider } = await import("./member-forms");
 
 afterEach(cleanup);
 afterAll(() => {
@@ -40,12 +40,12 @@ async function confirm(button: string, confirmLabel: string) {
 
 test("a second failed action in an invite row replaces the first one's error instead of stacking a second", async () => {
   render(
-    <InviteLinks>
-      <InviteActions login="monalisa" version={1} removed={false} />
-    </InviteLinks>,
+    <FreshInvitesProvider>
+      <InviteActions email="mona@example.com" version={1} removed={false} />
+    </FreshInvitesProvider>,
   );
   await confirm("Revoke", "Revoke");
   expect(page().getAllByRole("alert").map((alert) => alert.textContent)).toEqual(["Could not reach the factory. Try again."]);
-  await confirm("New link", "New link");
+  await confirm("Invite again", "Invite again");
   expect(page().getAllByRole("alert").map((alert) => alert.textContent)).toEqual(["Could not reach the factory. Try again."]);
 });

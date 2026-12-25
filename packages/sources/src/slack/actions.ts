@@ -111,19 +111,19 @@ export function slackIntent(press: SlackPress, card: BoardCard, itemKey: ItemKey
   }
 }
 
-export function pendingText(press: SlackPress, login: string): string {
+export function pendingText(press: SlackPress, email: string): string {
   switch (press.action) {
     case "answer":
-      return `✅ Answered by @${login}`;
+      return `✅ Answered by ${email}`;
     case "approve_merge":
-      return `⏳ Merging, approved by @${login}`;
+      return `⏳ Merging, approved by ${email}`;
     case "request_changes":
-      return `↩️ Changes requested by @${login}`;
+      return `↩️ Changes requested by ${email}`;
     case "retry_job":
-      return `🔁 Retried by @${login}`;
+      return `🔁 Retried by ${email}`;
     case "retry_revert":
-      return `🔁 Revert retried by @${login}`;
+      return `🔁 Revert retried by ${email}`;
     default:
-      return `Dismissed by @${login}`;
+      return `Dismissed by ${email}`;
   }
 }

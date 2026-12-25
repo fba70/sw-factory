@@ -300,7 +300,7 @@ export class SandboxClient {
 export async function withTimeout<T>(pending: Promise<T>, ms: number): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const expired = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new CallTimedOut(`no answer from Render in ${ms} ms`)), ms);
+    timer = setTimeout(() => reject(new CallTimedOut(`no answer from the platform in ${ms} ms`)), ms);
   });
   try {
     return await Promise.race([pending, expired]);

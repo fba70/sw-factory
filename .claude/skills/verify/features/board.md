@@ -26,7 +26,7 @@ Preconditions:
 - **Columns.** `getByRole("region", { name: "Board" })` holds one region per stage that holds a job. Click `<n> empty stages` to add the others. On an empty database the board reads `No jobs on the board` and has no `Board` region.
 - **Live move.** Keep `/jobs?view=board` open in one page, and file a job from a second page in the same context. The card appears in `Queued`, then moves to `Implementing` and `Verifying` with no reload. The console logs `[board] <key> → <stage> receive − stage_at = <n> ms` for each move.
 - **Card.** `li[data-job="<id>"]` holds `getByRole("link", { name: "Open <title>" })`, which points at `/jobs/<encoded id>`, and the card shows the job key and `Claude Code · Default`. Clicking it adds `job=<id>` to the URL and opens `getByRole("complementary", { name: "Job" })`.
-- **Proof.** `db.sh jobs` lists the same stage as the column that holds the card.
+- **Proof.** `db.ts jobs` lists the same stage as the column that holds the card.
 
 ## Gotchas
 

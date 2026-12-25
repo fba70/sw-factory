@@ -1,37 +1,36 @@
-import type { GitHubAccount } from "./sign-in";
-
 export const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
-export const GITHUB_LOGIN = /^[a-z0-9](?:[a-z0-9]|-(?=[a-z0-9])){0,38}$/;
+const EMAIL_MAX = 200;
+export const EMAIL = /^(?!\.)(?!.*\.\.)[a-z0-9_'+.-]*[a-z0-9_+-]@(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/;
 
-/** A GitHub login in the one spelling seats are keyed by, or null when GitHub would not accept it. */
-export function normalizeLogin(login: string): string | null {
-  const lowered = login.trim().replace(/^@/, "").toLowerCase();
-  return GITHUB_LOGIN.test(lowered) ? lowered : null;
+/** An email address in the one spelling seats and users are keyed by, or null when it is no address. */
+export function normalizeEmail(email: string): string | null {
+  const lowered = email.trim().toLowerCase();
+  return lowered.length <= EMAIL_MAX && EMAIL.test(lowered) ? lowered : null;
 }
 
 export const SEAT_STATES = ["invited", "active", "removed"] as const;
 export type SeatState = (typeof SEAT_STATES)[number];
 
-/** One invited login. `version` is its stream's version, which every change to the seat is appended against. */
+/** One invited address. `version` is its stream's version, which every change to the seat is appended against. */
 export type Seat =
-  | { state: "invited"; login: string; tokenHash: string; expiresAt: Date; version: number }
-  | { state: "active"; login: string; githubId: string; githubLogin: string; version: number }
-  | { state: "removed"; login: string; version: number };
+  | { state: "invited"; email: string; expiresAt: Date; version: number }
+  | { state: "active"; email: string; userId: string; version: number }
+  | { state: "removed"; email: string; version: number };
 
 export type SeatChange = InviteChange | JoinChange | RemoveChange;
-type InviteChange = { kind: "invite"; login: string; ownerLogin: string | undefined };
-type JoinChange = { kind: "join"; account: GitHubAccount; tokenHash: string | null };
+type InviteChange = { kind: "invite"; email: string; ownerEmail: string | undefined };
+type JoinChange = { kind: "join"; userId: string };
 type RemoveChange = { kind: "remove" };
 
-export type SeatRefusal = "is_owner" | "already_member" | "not_invited" | "invite_invalid" | "invite_expired";
+export type SeatRefusal = "is_owner" | "already_member" | "not_invited" | "invite_expired";
 
 type Refuse<R extends SeatRefusal> = { kind: "refuse"; reason: R };
 
 /** What each change can decide. A caller switches over exactly the outcomes its change has. */
 export type SeatDecisions = {
   invite: { kind: "invite"; atVersion: number } | Refuse<"is_owner" | "already_member">;
-  join: { kind: "join"; atVersion: number; login: string } | { kind: "unchanged" } | Refuse<"invite_invalid" | "invite_expired">;
+  join: { kind: "join"; atVersion: number; email: string } | { kind: "unchanged" } | Refuse<"not_invited" | "invite_expired">;
   remove: { kind: "remove"; atVersion: number; was: "invited" | "member" } | { kind: "unchanged" } | Refuse<"not_invited">;
 };
 export type SeatDecision = SeatDecisions[keyof SeatDecisions];
@@ -52,17 +51,15 @@ export function decideSeatChange(seat: Seat | null, change: SeatChange, now: Dat
 }
 
 function decideInvite(seat: Seat | null, change: InviteChange): SeatDecisions["invite"] {
-  const owner = change.ownerLogin === undefined ? null : normalizeLogin(change.ownerLogin);
-  if (owner === change.login) return { kind: "refuse", reason: "is_owner" };
+  const owner = change.ownerEmail === undefined ? null : normalizeEmail(change.ownerEmail);
+  if (owner === change.email) return { kind: "refuse", reason: "is_owner" };
   return seat?.state === "active" ? { kind: "refuse", reason: "already_member" } : { kind: "invite", atVersion: seat?.version ?? 0 };
 }
 
 function decideJoin(seat: Seat | null, change: JoinChange, now: Date): SeatDecisions["join"] {
-  const invalid = { kind: "refuse", reason: "invite_invalid" } as const;
-  if (seat?.state === "active") return seat.githubId === change.account.id ? { kind: "unchanged" } : invalid;
-  if (seat?.state !== "invited") return invalid;
-  if (normalizeLogin(change.account.login) !== seat.login || change.tokenHash !== seat.tokenHash) return invalid;
-  return now < seat.expiresAt ? { kind: "join", atVersion: seat.version, login: seat.login } : { kind: "refuse", reason: "invite_expired" };
+  if (seat?.state === "active" && seat.userId === change.userId) return { kind: "unchanged" };
+  if (seat?.state !== "invited") return { kind: "refuse", reason: "not_invited" };
+  return now < seat.expiresAt ? { kind: "join", atVersion: seat.version, email: seat.email } : { kind: "refuse", reason: "invite_expired" };
 }
 
 function decideRemove(seat: Seat | null): SeatDecisions["remove"] {

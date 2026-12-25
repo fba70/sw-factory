@@ -13,7 +13,7 @@ let database: Database | undefined;
 
 const idle: TaskStarter = { start: async () => ({ runId: "trn-1" }), status: async (): Promise<RunStatus> => "running", cancel: async () => "canceled" as const };
 
-mockModule(import.meta.resolve("../principal"), ({ requirePrincipal: async () => principalOf({ id: "owner1", githubLogin: "octocat" }, "owner") }));
+mockModule(import.meta.resolve("../principal"), ({ requirePrincipal: async () => principalOf({ id: "owner1", email: "octocat@example.test" }, "owner") }));
 mockModule(import.meta.resolve("../services"), ({
   ...services,
   db: () => {

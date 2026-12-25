@@ -1,14 +1,18 @@
 import { parseRecipe, RECIPE_PATH } from "@factory/core";
 import { recipeHashOf } from "@factory/db";
 import { webhookRequest } from "@factory/testing";
-import { $ } from "bun";
 import { randomUUID } from "node:crypto";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import type { Locator, Page } from "playwright";
+import { rows, table } from "../scripts/db";
 import { openDashboard, reposPath } from "../scripts/drive";
 import { serveFakeGitHub } from "../scripts/fake-github";
+import { needsPipeline } from "../scripts/run";
 
-const db = join(import.meta.dir, "../scripts/db.sh");
+needsPipeline("recipe");
+
 const repo = `acme/recipe-${randomUUID().slice(0, 6)}`;
 const recipeText = JSON.stringify({ runtimes: { bun: "1.4.4" }, setup: ["bun install --frozen-lockfile"], checks: { test: "bun test" }, hosts: ["npm.pkg.github.com"] });
 const parsed = parseRecipe(recipeText);
@@ -21,7 +25,6 @@ if (!fixedParsed.ok) throw new Error(`the check's fixed recipe must parse: ${fix
 const fixedHash = recipeHashOf(fixedParsed.recipe);
 const fixedShort = fixedHash.slice(0, 12);
 
-const rows = async (query: string) => (await $`${db} rows ${query}`.text()).trim();
 const pointer = () => rows(`select coalesce(recipe_hash, '-') || '|' || main_sha || '|' || coalesce(error, '-') from repo_recipes where repo = '${repo}'`);
 const check = (ok: boolean, message: string) => {
   if (!ok) throw new Error(message);
@@ -34,7 +37,7 @@ async function reloadUntil(page: Page, row: Locator, text: string, timeoutMs = 6
     await page.goto(reposPath(repo));
     if (await row.getByText(text).isVisible()) return;
     if (Date.now() > deadline) throw new Error(`${repo} never showed ${JSON.stringify(text)}; the row reads ${JSON.stringify(await row.textContent())}`);
-    await Bun.sleep(1_000);
+    await sleep(1_000);
   }
 }
 
@@ -78,10 +81,10 @@ try {
   await capture("05-push-read", "main");
   note({ step: "a push to main reads the recipe again, though its file list leaves the recipe out", pointer: await pointer() });
 
-  await Bun.write(
+  writeFileSync(
     join(dashboard.evidence, "db-recipes.txt"),
-    (await $`${db} sql ${`select repo, recipe_hash, main_sha, error, read_at from repo_recipes where repo = '${repo}'`}`.text()) +
-      (await $`${db} sql ${`select hash, recipe from recipes where hash in ('${hash}', '${fixedHash}')`}`.text()),
+    (await table(`select repo, recipe_hash, main_sha, error, read_at from repo_recipes where repo = '${repo}'`)) +
+      (await table(`select hash, recipe from recipes where hash in ('${hash}', '${fixedHash}')`)),
   );
   await page.getByRole("button", { name: `Disable ${repo}` }).click();
   await row.getByText("Disabled", { exact: true }).waitFor();

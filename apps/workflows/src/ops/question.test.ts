@@ -17,9 +17,9 @@ describeDb("jobState and smokeAnswer on Postgres", () => {
     database = await freshDatabase({ setup: migrate });
     pg = createDatabase(database.url, 4);
     await seedRepo(pg.db, RepoFullName.parse("acme/web"));
-    await pg.db.insert(schema.users).values({ id: "owner1", name: "Octo Cat", email: "octocat@example.test", githubLogin: "octocat" });
+    await pg.db.insert(schema.users).values({ id: "owner1", name: "Octo Cat", email: "octocat@example.test" });
     await pg.db.insert(schema.accounts).values({ id: "acc1", userId: "owner1", providerId: "github", accountId: "583231" });
-    await pg.db.insert(schema.ownerBinding).values({ githubId: "583231", githubLogin: "octocat" });
+    await pg.db.insert(schema.ownerBinding).values({ userId: "owner1", email: "octocat@example.test" });
   });
   afterAll(async () => {
     await pg?.end();

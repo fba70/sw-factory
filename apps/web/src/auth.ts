@@ -1,35 +1,33 @@
-import { decideSignIn, describeRefusal, type GitHubAccount, type OwnerBinding, type Principal, principalOf, type SignInDecision, type SignInRefusal } from "@factory/core";
-import { passkey } from "@better-auth/passkey";
-import { type Db, endAccessOf, hashInviteToken, joinMember, schema, seatFor } from "@factory/db";
+import { codeRefusal, decideSignIn, describeRefusal, type OwnerBinding, type Principal, principalOf, type SignInDecision, type SignInRefusal } from "@factory/core";
+import { type Db, endSessionsOf, GITHUB_PROVIDER, gitHubAccountOf, joinMember, schema, seatFor } from "@factory/db";
 import { betterAuth } from "better-auth";
-import { APIError, getOAuthState } from "better-auth/api";
+import { APIError } from "better-auth/api";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { nextCookies } from "better-auth/next-js";
-import { and, eq, sql } from "drizzle-orm";
+import { emailOTP } from "better-auth/plugins";
+import { eq, sql } from "drizzle-orm";
+import { after } from "next/server";
+import { codeMail, mailer, missingMailSettings, type SendMail } from "./email";
 import { db } from "./services";
 
-const REQUIRED = ["BETTER_AUTH_SECRET", "GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET"] as const;
+const REQUIRED = ["BETTER_AUTH_SECRET", "BETTER_AUTH_URL", "GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET"] as const;
 
 export interface AuthConfig {
   secret: string;
   baseURL: string;
   github: { clientId: string; clientSecret: string };
-  ownerLogin: string | undefined;
-  ownerId: string | undefined;
+  ownerEmail: string | undefined;
 }
 
 export function authConfig(env: Record<string, string | undefined>): AuthConfig {
-  const baseURL = env.BETTER_AUTH_URL || env.RENDER_EXTERNAL_URL;
-  const missing: string[] = REQUIRED.filter((name) => !env[name]);
-  if (!baseURL) missing.push("BETTER_AUTH_URL or RENDER_EXTERNAL_URL");
+  const missing: string[] = [...REQUIRED.filter((name) => !env[name]), ...missingMailSettings(env)];
   if (missing.length > 0) throw new Error(`Sign-in is not configured: set ${missing.join(", ")}.`);
   const value = (name: (typeof REQUIRED)[number]) => env[name] ?? "";
   return {
     secret: value("BETTER_AUTH_SECRET"),
-    baseURL: baseURL ?? "",
+    baseURL: value("BETTER_AUTH_URL"),
     github: { clientId: value("GITHUB_CLIENT_ID"), clientSecret: value("GITHUB_CLIENT_SECRET") },
-    ownerLogin: env.FACTORY_OWNER_GITHUB_LOGIN,
-    ownerId: env.FACTORY_OWNER_GITHUB_ID,
+    ownerEmail: env.FACTORY_OWNER_EMAIL,
   };
 }
 
@@ -37,28 +35,23 @@ const DECIDE_ATTEMPTS = 3;
 
 export type Authorized = Extract<SignInDecision, { kind: "allow" | "refuse" }>;
 
-export type OwnerSettings = Pick<AuthConfig, "ownerLogin" | "ownerId">;
+const log = (level: "info" | "warn" | "error", msg: string, fields: Record<string, unknown>) => (level === "error" ? console.error : console.warn)(JSON.stringify({ level, component: "auth", msg, ...fields }));
 
-export async function decideAndRecordSignIn(database: Db, owner: OwnerSettings, account: GitHubAccount, presentedTokenHash: string | null): Promise<Authorized> {
+/** `user.email` is proven: only a code sent to an address creates a user or a session for it. */
+export async function decideAndRecordSignIn(database: Db, ownerEmail: string | undefined, user: { id: string; email: string }): Promise<Authorized> {
   for (let attempt = 1; ; attempt++) {
-    const [binding = null] = await database
-      .select({ githubId: schema.ownerBinding.githubId, githubLogin: schema.ownerBinding.githubLogin })
-      .from(schema.ownerBinding);
-    const seat = await seatFor(database, account);
-    const decision = decideSignIn({ account, ownerLogin: owner.ownerLogin, pinnedOwnerId: owner.ownerId, binding, seat, presentedTokenHash, now: new Date() });
-    if (decision.kind === "refuse") {
-      const loud = decision.refusal.reason === "owner_account_mismatch";
-      const line = { level: loud ? "error" : "warn", msg: "sign-in refused", reason: decision.refusal.reason, githubId: account.id, githubLogin: account.login, boundGithubId: binding?.githubId };
-      (loud ? console.error : console.warn)(JSON.stringify(line));
-    }
+    const [binding = null] = await database.select({ userId: schema.ownerBinding.userId, email: schema.ownerBinding.email }).from(schema.ownerBinding);
+    const seat = await seatFor(database, user.email);
+    const decision = decideSignIn({ email: user.email, userId: user.id, ownerEmail, binding, seat, now: new Date() });
+    if (decision.kind === "refuse") log("warn", "sign-in refused", { reason: decision.refusal.reason, userId: user.id });
     if (decision.kind === "allow" || decision.kind === "refuse") return decision;
     if (decision.kind === "join" && (await joinMember(database, decision)) === "joined") {
-      console.warn(JSON.stringify({ level: "info", msg: "member joined", login: decision.login, githubId: decision.githubId }));
+      log("info", "member joined", { userId: decision.userId });
       return { kind: "allow", role: decision.role };
     }
     if (decision.kind === "bind" && (await compareAndSetBinding(database, binding, decision.binding))) {
-      if (binding) console.warn(JSON.stringify({ level: "warn", msg: "owner rebound", from: binding, to: decision.binding }));
-      if (binding && binding.githubId !== decision.binding.githubId) await endAccessOf(database, binding.githubId);
+      if (binding) log("warn", "owner rebound", { from: binding.userId, to: decision.binding.userId });
+      if (binding && binding.userId !== decision.binding.userId) await endSessionsOf(database, binding.userId);
       return { kind: "allow", role: decision.role };
     }
     if (attempt === DECIDE_ATTEMPTS) throw new Error("The owner binding or the seat kept changing while signing in.");
@@ -73,16 +66,10 @@ async function compareAndSetBinding(database: Db, current: OwnerBinding | null, 
     .onConflictDoUpdate({
       target: t.singleton,
       set: { ...next, boundAt: sql`now()` },
-      setWhere: current ? sql`${t.githubId} = ${current.githubId} and ${t.githubLogin} = ${current.githubLogin}` : sql`false`,
+      setWhere: current ? sql`${t.userId} = ${current.userId} and ${t.email} = ${current.email}` : sql`false`,
     })
-    .returning({ githubId: t.githubId });
+    .returning({ userId: t.userId });
   return written.length > 0;
-}
-
-function githubAccount(profile: Record<string, unknown> | undefined): GitHubAccount | null {
-  const id = profile?.id;
-  const login = profile?.login;
-  return (typeof id === "number" || typeof id === "string") && typeof login === "string" ? { id: String(id), login } : null;
 }
 
 export type UserAdmission = { kind: "admitted"; principal: Principal } | { kind: "refused"; refusal: SignInRefusal };
@@ -91,58 +78,58 @@ export type Admission = { kind: "admitted"; principal: Principal; sessionId: str
 
 export type NotAdmitted = Exclude<Admission, { kind: "admitted" }>;
 
+const REFUSAL_REASONS: Record<SignInRefusal["reason"], true> = { not_invited: true, invite_expired: true, owner_not_configured: true };
+
+export const isRefusalReason = (code: unknown): code is SignInRefusal["reason"] => typeof code === "string" && Object.hasOwn(REFUSAL_REASONS, code);
+
 export function deniedPath(denial: NotAdmitted): string {
   return denial.kind === "signed_out" ? "/sign-in" : `/sign-in/error?error=${denial.refusal.reason}`;
 }
 
-export const HTTP_AUTH_ROUTES: readonly string[] = [
-  "/api/auth/callback/github",
-  "/api/auth/passkey/generate-register-options",
-  "/api/auth/passkey/verify-registration",
-  "/api/auth/passkey/generate-authenticate-options",
-  "/api/auth/passkey/verify-authentication",
-];
+export const GITHUB_CALLBACK_PATH = "/api/auth/callback/github";
 
-export const PASSKEY_SIGN_IN_RATE = { window: 60, max: 10 } as const;
-const PASSKEY_SIGN_IN_RULES = { "/passkey/generate-authenticate-options": PASSKEY_SIGN_IN_RATE, "/passkey/verify-authentication": PASSKEY_SIGN_IN_RATE };
+/** Everything else Better Auth offers is reached only from server code, through `auth().api`. */
+export const HTTP_AUTH_ROUTES: readonly string[] = [GITHUB_CALLBACK_PATH];
 
-const INVITE_STATE_KEY = "invite";
+export const CODE_LIFETIME_S = 300;
+const CODE_TRIES = 3;
 
-const SHA256_HEX = /^[0-9a-f]{64}$/;
-
-/**
- * The `additionalData` that carries an invite through the OAuth state. Better Auth stores that state in `verifications`, so
- * it carries the token's hash and the token itself is never written. Only the server starts a GitHub sign-in, so only the
- * server sets it.
- */
-export const inviteData = (token: string): Record<string, string> => ({ [INVITE_STATE_KEY]: hashInviteToken(token) });
-
-async function presentedInviteHash(): Promise<string | null> {
-  const invite: unknown = (await getOAuthState())?.[INVITE_STATE_KEY];
-  return typeof invite === "string" && SHA256_HEX.test(invite) ? invite : null;
-}
+/** GitHub users who refuse a link: one already holds the user's place, or GitHub sent no usable profile. */
+export const GITHUB_LINK_ERRORS = { other: "github_already_connected", notALink: "github_does_not_sign_in" } as const;
 
 const WITHOUT_TOKENS = { accessToken: null, refreshToken: null, idToken: null, accessTokenExpiresAt: null, refreshTokenExpiresAt: null };
 const discardOAuthTokens = async <A extends object>(account: A) => ({ data: { ...account, ...WITHOUT_TOKENS } });
 
-export function createAuth(config: AuthConfig, database: Db) {
-  const { hostname, origin } = new URL(config.baseURL);
+const refused = (refusal: SignInRefusal) => ({ error: refusal.reason, errorDescription: describeRefusal(refusal) });
 
-  async function decide(user: { id: string; githubLogin: string }): Promise<UserAdmission> {
-    const [github] = await database
-      .select({ id: schema.accounts.accountId })
-      .from(schema.accounts)
-      .where(and(eq(schema.accounts.userId, user.id), eq(schema.accounts.providerId, "github")));
-    const decision: Authorized = github
-      ? await decideAndRecordSignIn(database, config, { id: github.id, login: user.githubLogin }, null)
-      : { kind: "refuse", refusal: { reason: "not_invited", githubLogin: user.githubLogin } };
+export interface AuthDeps {
+  sendMail: SendMail;
+  /** Runs work after the response went out, so its time tells a stranger nothing about an address. */
+  later: (work: () => Promise<void>) => void;
+}
+
+export function createAuth(config: AuthConfig, database: Db, { sendMail, later }: AuthDeps) {
+  const refusalOf = async (email: string) => codeRefusal({ email, ownerEmail: config.ownerEmail, seat: await seatFor(database, email), now: new Date() });
+
+  async function deliverCode(email: string, code: string): Promise<void> {
+    try {
+      const refusal = await refusalOf(email);
+      if (refusal) return log("warn", "no sign-in code sent", { reason: refusal.reason, email });
+      await sendMail(codeMail(email, code, CODE_LIFETIME_S / 60));
+    } catch (error) {
+      log("error", "a sign-in code could not be sent", { error: error instanceof Error ? error.message : String(error) });
+    }
+  }
+
+  async function decide(user: { id: string; email: string }): Promise<UserAdmission> {
+    const decision = await decideAndRecordSignIn(database, config.ownerEmail, user);
     if (decision.kind === "allow") return { kind: "admitted", principal: principalOf(user, decision.role) };
-    await (await betterAuthInstance.$context).internalAdapter.deleteUserSessions(user.id);
+    await endSessionsOf(database, user.id);
     return { kind: "refused", refusal: decision.refusal };
   }
 
   async function admitUser(userId: string): Promise<UserAdmission> {
-    const [user] = await database.select({ id: schema.users.id, githubLogin: schema.users.githubLogin }).from(schema.users).where(eq(schema.users.id, userId));
+    const [user] = await database.select({ id: schema.users.id, email: schema.users.email }).from(schema.users).where(eq(schema.users.id, userId));
     if (!user) throw new Error(`No user ${userId} to admit.`);
     return decide(user);
   }
@@ -153,27 +140,37 @@ export function createAuth(config: AuthConfig, database: Db) {
     database: drizzleAdapter(database, { provider: "pg", schema: schema.authTables }),
     telemetry: { enabled: false },
     onAPIError: { errorURL: "/sign-in/error" },
-    // Admission reads one GitHub account per user, so a sign-in never attaches a second account to a user by a shared email.
-    account: { accountLinking: { disableImplicitLinking: true } },
-    // The passkey sign-in routes are the only ones a stranger can call repeatedly.
-    rateLimit: { enabled: true, storage: "memory", customRules: PASSKEY_SIGN_IN_RULES },
+    disabledPaths: ["/sign-in/social"],
+    account: {
+      additionalFields: { login: { type: "string", required: false } },
+      // GitHub is a connection of a signed-in user. It is trusted only for that link, whose account may use another email.
+      accountLinking: { disableImplicitLinking: true, allowDifferentEmails: true, trustedProviders: [GITHUB_PROVIDER] },
+    },
+    // The routes a stranger can call are server actions, which `sign-in.ts` limits in the database.
+    rateLimit: { enabled: false },
     user: {
-      additionalFields: { githubLogin: { type: "string", required: true } },
-      // Gates creating, linking and signing in a user, so a refusal leaves no user and no session behind.
-      validateUserInfo: async ({ source }) => {
-        const account = source.oauth?.providerId === "github" ? githubAccount(source.oauth.profile) : null;
-        if (!account) return { error: "github_profile_invalid", errorDescription: "GitHub returned no account id and login." };
-        const decision = await decideAndRecordSignIn(database, config, account, await presentedInviteHash());
-        if (decision.kind === "allow") return;
-        return { error: decision.refusal.reason, errorDescription: describeRefusal(decision.refusal) };
+      // Gates creating a user and linking an account, so a refusal leaves neither behind.
+      validateUserInfo: async ({ user, source }) => {
+        if (source.method === "oauth") {
+          if (source.action !== "link-account" || source.oauth?.providerId !== GITHUB_PROVIDER || !user.id) return { error: GITHUB_LINK_ERRORS.notALink };
+          const held = await gitHubAccountOf(database, String(user.id));
+          const profileId = source.oauth.profile?.id;
+          return held && String(held.gitHubId) !== String(profileId) ? { error: GITHUB_LINK_ERRORS.other } : undefined;
+        }
+        const refusal = await refusalOf(String(user.email));
+        return refusal ? refused(refusal) : undefined;
       },
     },
     socialProviders: {
       github: {
         clientId: config.github.clientId,
         clientSecret: config.github.clientSecret,
-        overrideUserInfoOnSignIn: true,
-        mapProfileToUser: (profile) => ({ githubLogin: profile.login }),
+        disableImplicitSignUp: true,
+        disableSignUp: true,
+        disableDefaultScope: true,
+        scope: ["read:user"],
+        mapProfileToUser: ({ login }) => ({ login }),
+        getAccountFields: (_tokens, profile) => ({ login: (profile as { login?: string }).login }),
       },
     },
     databaseHooks: {
@@ -181,7 +178,7 @@ export function createAuth(config: AuthConfig, database: Db) {
         create: { before: discardOAuthTokens },
         update: { before: discardOAuthTokens },
       },
-      // Better Auth re-validates only OAuth sign-ins, so any other way to a session must pass the same admission rule here.
+      // Every way to a session passes the admission rule here.
       session: {
         create: {
           before: async (session) => {
@@ -192,12 +189,14 @@ export function createAuth(config: AuthConfig, database: Db) {
       },
     },
     plugins: [
-      passkey({
-        rpID: hostname,
-        rpName: "Marshal Factory",
-        origin,
-        // A passkey replaces GitHub's sign-in, so it must prove the person (PIN or biometric), not only a touch.
-        authenticatorSelection: { userVerification: "required", residentKey: "required" },
+      emailOTP({
+        otpLength: 6,
+        expiresIn: CODE_LIFETIME_S,
+        allowedAttempts: CODE_TRIES,
+        storeOTP: "hashed",
+        sendVerificationOTP: async ({ email, otp, type }) => {
+          if (type === "sign-in") later(() => deliverCode(email, otp));
+        },
       }),
       nextCookies(),
     ],
@@ -221,6 +220,6 @@ export type Auth = ReturnType<typeof createAuth>;
 let instance: Auth | undefined;
 
 export function auth(): Auth {
-  instance ??= createAuth(authConfig(process.env), db().db);
+  instance ??= createAuth(authConfig(process.env), db().db, { sendMail: mailer(process.env), later: (work) => after(work) });
   return instance;
 }

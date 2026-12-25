@@ -35,7 +35,7 @@ export async function schemaCurrent(pool: pg.Pool): Promise<boolean> {
 }
 
 /**
- * Waits up to `waitMs` for the schema this build expects, then throws SchemaBehind so the task fails and Render retries it.
+ * Waits up to `waitMs` for the schema this build expects, then throws SchemaBehind so the task fails and the platform retries it.
  * It never migrates: only web's pre-deploy command does, once per deploy.
  */
 export async function awaitSchema(pool: pg.Pool, { waitMs = 30_000, everyMs = 2_000 }: { waitMs?: number; everyMs?: number } = {}): Promise<void> {

@@ -126,9 +126,9 @@ export async function usableReady<R extends { id: string; snapshotId: SnapshotId
   for (let existing = await rows.find(); existing; existing = await rows.find()) {
     const found = await sandboxes.getSnapshot(groupId, existing.snapshotId);
     if (found?.status === "available") return existing;
-    if (found?.status === "creating") throw new Error(`ready snapshot build ${existing.id} points at ${existing.snapshotId}, which Render reports still creating`);
+    if (found?.status === "creating") throw new Error(`ready snapshot build ${existing.id} points at ${existing.snapshotId}, which is still being created`);
     const retired = await rows.retire(existing.id);
-    log("ready snapshot is gone", { buildId: existing.id, snapshotId: existing.snapshotId, renderStatus: found?.status ?? "not found", retired });
+    log("ready snapshot is gone", { buildId: existing.id, snapshotId: existing.snapshotId, snapshotStatus: found?.status ?? "not found", retired });
   }
   return null;
 }

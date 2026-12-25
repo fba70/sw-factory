@@ -99,7 +99,7 @@ const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
 
 /**
  * The verify harness serves a fake identity provider on a loopback port, under the real host as the first path segment.
- * FACTORY_LOCAL_IDENTITY_URL reaches it only off Render, with local workflows requested, and at a loopback address, so a stray
+ * FACTORY_LOCAL_IDENTITY_URL reaches it only outside a deployment, with local workflows requested, and at a loopback address, so a stray
  * value on a deploy leaves every link on the real provider.
  */
 export function endpointsAt(env: Record<string, string | undefined>): (url: string) => URL {

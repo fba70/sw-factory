@@ -23,7 +23,7 @@ test("Enter opens an entry's page only when the viewer's role can open it", () =
   const entry = (subject: Entry["subject"]) => ({ subject }) as Entry;
   const job = entry({ kind: "job", job: JobId.parse("dashboard:abc"), title: "Fix it" });
   const repo = entry({ kind: "repo", repo: RepoFullName.parse("acme/web") });
-  const member = entry({ kind: "member", login: "hubot" });
+  const member = entry({ kind: "member", email: "hubot@example.test" });
   const settings = entry({ kind: "settings" });
   const source = entry({ kind: "source", source: "slack" });
   const account = entry({ kind: "account" });

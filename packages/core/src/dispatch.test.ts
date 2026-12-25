@@ -28,8 +28,10 @@ describe("watchHintKick", () => {
 });
 
 test.each([
-  [{ RENDER_USE_LOCAL_DEV: "true" }, true],
-  [{ RENDER_USE_LOCAL_DEV: "true", RENDER: "true" }, false],
+  [{ FACTORY_LOCAL_DEV: "true" }, true],
+  [{ FACTORY_LOCAL_DEV: "true", RENDER: "true" }, false],
+  [{ FACTORY_LOCAL_DEV: "true", VERCEL: "1" }, false],
+  [{ RENDER_USE_LOCAL_DEV: "true" }, false],
   [{}, false],
 ])("local workflows are requested for %p: %p", (env, expected) => {
   expect(localWorkflowsRequested(env)).toBe(expected);

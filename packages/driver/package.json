@@ -15,7 +15,6 @@
   },
   "devDependencies": {
     "@factory/testing": "workspace:*",
-    "@renderinc/sdk": "1.10.0",
     "esbuild": "0.28.2"
   }
 }

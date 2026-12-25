@@ -36,10 +36,10 @@ describeDb("migrations", () => {
   });
 
   test("owner_binding holds at most one row", async () => {
-    await pg.db.insert(ownerBinding).values({ githubId: "1", githubLogin: "octocat" });
-    await expect(pg.db.insert(ownerBinding).values({ githubId: "2", githubLogin: "hubot" }).execute()).rejects.toMatchObject({ cause: { constraint: "owner_binding_pkey" } });
-    await expect(pg.db.insert(ownerBinding).values({ singleton: false, githubId: "2", githubLogin: "hubot" }).execute()).rejects.toMatchObject({ cause: { constraint: "owner_binding_one_row" } });
-    expect(await pg.db.select().from(ownerBinding)).toMatchObject([{ githubId: "1", githubLogin: "octocat" }]);
+    await pg.db.insert(ownerBinding).values({ userId: "owner1", email: "octocat@example.test" });
+    await expect(pg.db.insert(ownerBinding).values({ userId: "owner2", email: "hubot@example.test" }).execute()).rejects.toMatchObject({ cause: { constraint: "owner_binding_pkey" } });
+    await expect(pg.db.insert(ownerBinding).values({ singleton: false, userId: "owner2", email: "hubot@example.test" }).execute()).rejects.toMatchObject({ cause: { constraint: "owner_binding_one_row" } });
+    expect(await pg.db.select().from(ownerBinding)).toMatchObject([{ userId: "owner1", email: "octocat@example.test" }]);
   });
 });
 

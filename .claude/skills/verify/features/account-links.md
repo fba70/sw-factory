@@ -27,13 +27,13 @@ The flow lives in `apps/web/src/identity-links/`. The `Connect <Provider>` butto
 
 Preconditions:
 
-- Baseline from the README. `bun .claude/skills/verify/checks/account-links.ts` runs every local sub-feature, as the owner, as the member `hubot` and signed out.
+- Baseline from the README. `node --import tsx .claude/skills/verify/checks/account-links.ts` runs every local sub-feature, as the owner, as the member `hubot` and signed out.
 - `serveFakeIdentity()` from `scripts/fake-identity.ts` serves `FakeIdentityProvider` on the run's `FACTORY_LOCAL_IDENTITY_URL`. Its authorize page approves at once as whoever `fake.signInAs(provider, account)` names. With no one signed in, it sends `error=access_denied`.
 - `seedConnection(source, { oauth })` writes the `source_connections` row that `/setup/slack` and `/setup/linear` will write once they exist, with or without the fake's OAuth client.
 
-Steps the check takes, each paired with `db.sh rows` on `identity_links`:
+Steps the check takes, each paired with `db.ts rows` on `identity_links`:
 
-- `getByRole("list", { name: "Linked accounts" }).locator('li[data-provider="slack"]')` holds the row. Click `getByRole("button", { name: "Connect Slack" })` and wait for `/settings/account?link=linked`.
+- `getByRole("list", { name: "Linked accounts" }).locator('li[data-provider="slack"]')` holds the row. Click `getByRole("button", { name: "Connect Slack", exact: true })` and wait for `/settings/account?link=linked`.
 - Read `getByRole("status")` for the outcome notice.
 - Replay the recorded callback URL and expect the `The Slack link expired` notice.
 - Click `getByRole("button", { name: "Disconnect Slack" })` and wait for the `Connect Slack` button again.

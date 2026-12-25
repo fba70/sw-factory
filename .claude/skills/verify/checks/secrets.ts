@@ -1,14 +1,19 @@
 import { parseRecipe, RECIPE_PATH } from "@factory/core";
 import { recipeHashOf } from "@factory/db";
-import { $ } from "bun";
 import { createHash, randomUUID } from "node:crypto";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import type { Locator, Page } from "playwright";
+import { jobText, rebuildCheck, repeatedVersions, rows, table } from "../scripts/db";
 import { openDashboard, repoPill, reposPath } from "../scripts/drive";
 import { serveFakeGitHub } from "../scripts/fake-github";
+import { OWNER_EMAIL } from "../scripts/people";
+import { needsPipeline } from "../scripts/run";
+
+needsPipeline("secrets");
 
 const TURN_BUDGET_MS = 600_000;
-const db = join(import.meta.dir, "../scripts/db.sh");
 const suffix = randomUUID().slice(0, 6);
 const VALUES = { token: `vfy-tok-${randomUUID()}`, echoed: `vfy-ech-${randomUUID()}` } as const;
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
@@ -33,7 +38,6 @@ const shortOf = (recipe: object) => {
   return recipeHashOf(parsed.recipe).slice(0, 12);
 };
 
-const rows = async (query: string) => (await $`${db} rows ${query}`.text()).trim();
 const check = (ok: boolean, message: string) => {
   if (!ok) throw new Error(message);
 };
@@ -47,7 +51,7 @@ async function reloadUntil(page: Page, path: string, target: Locator, what: stri
     await page.goto(path);
     if (await target.isVisible()) return;
     if (Date.now() > deadline) throw new Error(`${path} never showed ${what}`);
-    await Bun.sleep(1_000);
+    await sleep(1_000);
   }
 }
 
@@ -92,8 +96,8 @@ async function startJob(repo: string, task: string): Promise<string> {
 const setUpPayload = (job: string) => rows(`select payload::text from events where type = 'workspace.set_up' and stream = (select 'attempt:' || id || '#' || attempt from jobs where id = '${job}')`);
 
 async function proveLog(job: string, name: string) {
-  await Bun.write(join(dashboard.evidence, `db-job-${name}.txt`), await $`${db} job ${job}`.text());
-  const repeats = (await $`${db} cursors ${job}`.text()).trim();
+  writeFileSync(join(dashboard.evidence, `db-job-${name}.txt`), await jobText(job));
+  const repeats = await repeatedVersions(job);
   check(repeats === "", `stream versions repeat for ${job}:\n${repeats}`);
 }
 
@@ -174,7 +178,7 @@ try {
     }
   }
   const sealed = await rows(`select repo || '|' || name || '|' || left(sealed, 3) from repo_secrets where repo in ('${repos.ok}', '${repos.echoes}') order by 1`);
-  await Bun.write(join(dashboard.evidence, "db-search.txt"), `${tables.length} tables searched\n${hits.join("\n") || "no table holds a value"}\n${sealed}\n`);
+  writeFileSync(join(dashboard.evidence, "db-search.txt"), `${tables.length} tables searched\n${hits.join("\n") || "no table holds a value"}\n${sealed}\n`);
   check(hits.length === 0, `the database holds a value: ${hits.join("; ")}`);
   check(sealed === `${repos.echoes}|API_TOKEN|v2.\n${repos.ok}|API_TOKEN|v2.`, `repo_secrets reads ${sealed}`);
   note({ step: "no table holds either value as text; repo_secrets holds sealed v2 values", tables: tables.length });
@@ -209,29 +213,29 @@ try {
   check((await rows(`select count(*) from repo_secrets where repo = '${repos.echoes}'`)) === "0", "the deleted secret's row remains");
   note({ step: "Delete removes the secret, and the section says it is missing again" });
 
-  const owner = await rows("select 'user:' || id from users where github_login = 'octocat'");
+  const owner = await rows(`select 'user:' || id from users where email = '${OWNER_EMAIL}'`);
   const secretFacts = await rows(`select type || '|' || (payload->>'by') || '|' || (payload->>'name') || coalesce('|' || (payload->>'checks'), '') from events where stream = 'repo:${repos.echoes}' and type like 'repo.secret_%' order by seq`);
   const expected = [`repo.secret_saved|${owner}|API_TOKEN`, `repo.secret_checks_changed|${owner}|API_TOKEN|true`, `repo.secret_checks_changed|${owner}|API_TOKEN|false`, `repo.secret_removed|${owner}|API_TOKEN`];
   check(secretFacts === expected.join("\n"), `the repo stream of ${repos.echoes} reads:\n${secretFacts}`);
   const eventHits = await Promise.all(Object.values(VALUES).map((secret) => rows(`select count(*) from events e where e::text like '%${secret}%'`)));
-  await Bun.write(
+  writeFileSync(
     join(dashboard.evidence, "db-secret-facts.txt"),
-    `${await $`${db} sql ${`select stream, type, payload from events where type like 'repo.secret_%' and stream in ('repo:${repos.ok}', 'repo:${repos.echoes}') order by seq`}`.text()}events holding a value: ${eventHits.join(", ")}\n`,
+    `${await table(`select stream, type, payload from events where type like 'repo.secret_%' and stream in ('repo:${repos.ok}', 'repo:${repos.echoes}') order by seq`)}events holding a value: ${eventHits.join(", ")}\n`,
   );
   check(eventHits.every((n) => n === "0"), `events hold a secret value after save and delete: ${eventHits.join(", ")}`);
   await page.goto("/activity");
   const activity = (await page.getByRole("list", { name: "Activity" }).innerText()).split("\n");
-  check(activity.some((line) => line.startsWith(`octocat saved a secret of ${repos.echoes}`)), "/activity has no row for the save");
-  check(activity.some((line) => line.startsWith(`octocat removed a secret of ${repos.echoes}`)), "/activity has no row for the delete");
-  check(activity.some((line) => line.startsWith(`octocat let recipe checks read a secret of ${repos.echoes}`)), "/activity has no row for turning recipe checks on");
-  check(activity.some((line) => line.startsWith(`octocat kept from recipe checks a secret of ${repos.echoes}`)), "/activity has no row for turning recipe checks off");
+  check(activity.some((line) => line.startsWith(`${OWNER_EMAIL} saved a secret of ${repos.echoes}`)), "/activity has no row for the save");
+  check(activity.some((line) => line.startsWith(`${OWNER_EMAIL} removed a secret of ${repos.echoes}`)), "/activity has no row for the delete");
+  check(activity.some((line) => line.startsWith(`${OWNER_EMAIL} let recipe checks read a secret of ${repos.echoes}`)), "/activity has no row for turning recipe checks on");
+  check(activity.some((line) => line.startsWith(`${OWNER_EMAIL} kept from recipe checks a secret of ${repos.echoes}`)), "/activity has no row for turning recipe checks off");
   check(activity.includes("API_TOKEN"), "/activity does not name the secret");
   holdsNoValue(await page.content(), "/activity");
   await capture("12-activity", "main");
   note({ step: "save and delete each appended one fact naming the owner and the secret; no event holds a value", facts: secretFacts.split("\n") });
 
-  const rebuild = await $`${db} rebuild-check`.nothrow().quiet();
-  await Bun.write(join(dashboard.evidence, "rebuild-check.txt"), rebuild.stdout.toString() + rebuild.stderr.toString());
+  const rebuild = rebuildCheck();
+  writeFileSync(join(dashboard.evidence, "rebuild-check.txt"), rebuild.output);
   check(rebuild.exitCode === 0, `rebuild-check exited ${rebuild.exitCode}`);
   note({ step: "projections equal a replay", rebuildExit: rebuild.exitCode });
 

@@ -28,12 +28,18 @@ test("AttemptNumber is a positive integer", () => {
   for (const bad of [0, -1, 1.5]) expect(AttemptNumber.safeParse(bad).success, String(bad)).toBe(false);
 });
 
-test("Render ids keep their prefixes apart, as the API prints them", () => {
-  expect(SandboxId.safeParse("sbx-18p4gdc2crku7bikc738990cg").success).toBe(true);
-  expect(SnapshotId.safeParse("snp-dc2cstj5lo3g009g81v0").success).toBe(true);
-  expect(SandboxGroupId.safeParse("sbg-dc2crkm7bikc73899050").success).toBe(true);
-  for (const bad of ["snp-dc2cstj5lo3g009g81v0", "sbx-", "sbx-UPPER", " sbx-abc"]) expect(SandboxId.safeParse(bad).success, bad).toBe(false);
-  expect(SnapshotId.safeParse("sbx-18p4gdc2crku7bikc738990cg").success).toBe(false);
+describe.each([
+  ["SandboxId", SandboxId],
+  ["SandboxGroupId", SandboxGroupId],
+  ["SnapshotId", SnapshotId],
+] as const)("%s is an opaque token", (_, id) => {
+  test.each(["sbx-18p4gdc2crku7bikc738990cg", "sbx_AbC123", "snap_9z", "default", "a".repeat(128)])("accepts %p", (token) => {
+    expect(id.safeParse(token).success).toBe(true);
+  });
+
+  test.each(["", "-rf", "_x", " sbx-abc", "sbx-abc\n", "a/b", "..", "a.b", "a:b", "a;b", "$(id)", "a'b", "a%2Fb", "é", "a".repeat(129)])("refuses %p, which is unsafe in a path, a URL, a shell word or a key", (token) => {
+    expect(id.safeParse(token).success).toBe(false);
+  });
 });
 
 test("ProvisionHash is a lowercase sha256 and BaseSnapshotBuildId is base_<uuid>", () => {

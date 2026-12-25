@@ -56,7 +56,7 @@ const pill = "cursor-pointer outline-none transition-[background-color,border-co
 const IME_CONFIRM_MS = 100;
 
 /** `configure` is whether this person may change settings, so the composer links to the repo and harness pages. `notice` sits under the greeting. */
-export function NewJobForm({ submissionId: rendered, login, repos, connected, preset: workspace, configure = false, notice }: { submissionId: string; login: string; repos: readonly RepoOption[]; connected: Connected; preset: JobHarness; configure?: boolean; notice?: ReactNode }) {
+export function NewJobForm({ submissionId: rendered, email, repos, connected, preset: workspace, configure = false, notice }: { submissionId: string; email: string; repos: readonly RepoOption[]; connected: Connected; preset: JobHarness; configure?: boolean; notice?: ReactNode }) {
   const reduce = useReducedMotion();
   const [submissionId, setSubmissionId] = useState(() => (spent.has(rendered) ? crypto.randomUUID() : rendered));
   const presetOf = (fullName: string): JobHarness => {
@@ -206,7 +206,7 @@ export function NewJobForm({ submissionId: rendered, login, repos, connected, pr
 
   return (
     <MotionConfig reducedMotion="user">
-      <Greeting login={login} busy={pending} />
+      <Greeting email={email} busy={pending} />
       {notice}
       <form ref={form} method="post" onSubmit={submit} className="flex flex-col">
         <input type="hidden" name="submissionId" value={submissionId} />

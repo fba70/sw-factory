@@ -1,11 +1,15 @@
-import { $ } from "bun";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { jobText, repeatedVersions, rows } from "../scripts/db";
 import { openDashboard } from "../scripts/drive";
+import { OWNER_EMAIL } from "../scripts/people";
+import { needsPipeline } from "../scripts/run";
+
+needsPipeline("takeover");
 
 const TURN_BUDGET_MS = 600_000;
 const task = `verify takeover ${new Date().toISOString()}`;
-const db = join(import.meta.dir, "../scripts/db.sh");
-const rows = async (query: string) => (await $`${db} rows ${query}`.text()).split("\n").filter(Boolean);
+const lines = async (query: string) => (await rows(query)).split("\n").filter(Boolean);
 
 const dashboard = await openDashboard("takeover");
 const { page, note, capture } = dashboard;
@@ -32,7 +36,7 @@ try {
   await page.goto(jobUrl);
   await driver.getByRole("button", { name: "Take over" }).click();
   await driver.getByText("Taken over by you.").waitFor();
-  note({ step: "taken over", driver: (await rows(`select driver from jobs where id = '${job}'`))[0] });
+  note({ step: "taken over", driver: (await lines(`select driver from jobs where id = '${job}'`))[0] });
 
   await page.getByRole("tab", { name: "Command" }).click();
   // The tab leads with the job's next action (here the open question), so the command box is the Command region inside it.
@@ -42,7 +46,7 @@ try {
   await panel.getByRole("list", { name: "Commands of this attempt" }).getByText("Exit 0").waitFor({ timeout: 120_000 });
   await panel.getByText(/verify-command-ran/).last().waitFor();
   await capture("02-command", "main");
-  const ended = await rows(`select payload->>'outcome' from events where job = '${job}' and type = 'command.ended'`);
+  const ended = await lines(`select payload->>'outcome' from events where job = '${job}' and type = 'command.ended'`);
   note({ step: "command ran", outcomes: ended });
   if (!ended.includes("ok")) throw new Error(`command.ended outcomes: ${ended.join(", ")}`);
 
@@ -68,18 +72,18 @@ try {
   await page.getByRole("button", { name: "Stop job" }).click();
   await page.getByRole("alertdialog", { name: "Stop this job?" }).getByRole("button", { name: "Stop job" }).click();
   await page.getByRole("region", { name: "Retry job" }).waitFor({ timeout: 60_000 });
-  const stage = (await rows(`select stage from jobs where id = '${job}'`))[0];
+  const stage = (await lines(`select stage from jobs where id = '${job}'`))[0];
   note({ step: "stopped", stage });
   if (stage !== "failed") throw new Error(`stage after stop is ${stage}`);
 
   await page.goto("/activity");
-  const activity = (await page.getByRole("list", { name: "Activity" }).innerText()).split("\n").filter((line) => line.startsWith("octocat "));
+  const activity = (await page.getByRole("list", { name: "Activity" }).innerText()).split("\n").filter((line) => line.startsWith(`${OWNER_EMAIL} `));
   note({ step: "activity", entries: activity });
   await capture("04-activity", "main");
 
-  const repeats = (await $`${db} cursors ${job}`.text()).trim();
+  const repeats = await repeatedVersions(job);
   if (repeats !== "") throw new Error(`stream versions repeat for ${job}:\n${repeats}`);
-  await Bun.write(join(dashboard.evidence, "db-job.txt"), await $`${db} job ${job}`.text());
+  writeFileSync(join(dashboard.evidence, "db-job.txt"), await jobText(job));
   console.log(JSON.stringify({ ok: true, job, evidence: dashboard.evidence }));
 } finally {
   await dashboard.close();

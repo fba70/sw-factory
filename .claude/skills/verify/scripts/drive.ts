@@ -1,16 +1,11 @@
-import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
+import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Browser, type BrowserContext, type BrowserContextOptions, chromium, type Page } from "playwright";
-
-const REPO_ROOT = join(import.meta.dir, "../../../..");
+import { runDir, runEnv } from "./run";
 
 function currentRun(): { dir: string; baseUrl: string } {
-  const dir = process.env.VERIFY_RUN_DIR ?? join(REPO_ROOT, ".verify/current");
-  const file = join(dir, "env");
-  if (!existsSync(file)) throw new Error(`no run at ${dir}. Start one with .claude/skills/verify/scripts/up.sh`);
-  const baseUrl = readFileSync(file, "utf8").match(/^VERIFY_BASE_URL=(.+)$/m)?.[1];
-  if (!baseUrl) throw new Error(`${file} has no VERIFY_BASE_URL`);
-  return { dir: realpathSync(dir), baseUrl };
+  const dir = runDir();
+  return { dir, baseUrl: runEnv(dir).VERIFY_BASE_URL ?? "" };
 }
 
 export interface Dashboard {
@@ -27,7 +22,7 @@ export interface Dashboard {
 }
 
 /**
- * Opens the dashboard signed in as the owner, signed out with `{ as: "anonymous" }`, or as anyone `sign-in.ts` saved to `<run>/<as>.json`.
+ * Opens the dashboard signed in as the owner, signed out with `{ as: "anonymous" }`, or as anyone whose browser state is in `<run>/<as>.json`.
  * `browser` passes viewport, scale and color scheme to the context. Console and failed requests go to the evidence folder.
  */
 export async function openDashboard(check: string, { as = "owner", browser: options = {} }: { as?: string; browser?: BrowserContextOptions } = {}): Promise<Dashboard> {
@@ -53,7 +48,7 @@ export async function openDashboard(check: string, { as = "owner", browser: opti
     evidence,
     async capture(step, scope = "body") {
       const aria = await page.locator(scope).first().ariaSnapshot();
-      await Bun.write(join(evidence, `${step}.aria.txt`), `${page.url()}\n${aria}\n`);
+      writeFileSync(join(evidence, `${step}.aria.txt`), `${page.url()}\n${aria}\n`);
       await page.screenshot({ path: join(evidence, `${step}.png`), fullPage: true });
       return aria;
     },
@@ -65,19 +60,6 @@ export async function openDashboard(check: string, { as = "owner", browser: opti
       await browser.close();
     },
   };
-}
-
-if (import.meta.main) {
-  const [path = "/", check = "snapshot"] = process.argv.slice(2);
-  const dashboard = await openDashboard(check);
-  try {
-    await dashboard.page.goto(path);
-    await dashboard.page.waitForLoadState("networkidle").catch(() => {});
-    console.log(await dashboard.capture(path.replace(/[^a-z0-9]+/gi, "_") || "root"));
-    console.error(`evidence in ${dashboard.evidence}`);
-  } finally {
-    await dashboard.close();
-  }
 }
 
 /** `/repos` with these repositories' cards expanded, so their recipe, snapshot, policy and secrets are on the page. */
@@ -96,4 +78,17 @@ export async function pickHarness(page: Page, harness: string, model = "Default 
 export async function composerPreset(page: Page): Promise<[harness: string, model: string]> {
   const form = page.locator("form").filter({ has: page.getByRole("textbox", { name: "Task" }) });
   return [await form.locator('input[name="harness"]').inputValue(), await form.locator('input[name="model"]').inputValue()];
+}
+
+if (import.meta.main) {
+  const [path = "/", check = "snapshot"] = process.argv.slice(2);
+  const dashboard = await openDashboard(check);
+  try {
+    await dashboard.page.goto(path);
+    await dashboard.page.waitForLoadState("networkidle").catch(() => {});
+    console.log(await dashboard.capture(path.replace(/[^a-z0-9]+/gi, "_") || "root"));
+    console.error(`evidence in ${dashboard.evidence}`);
+  } finally {
+    await dashboard.close();
+  }
 }

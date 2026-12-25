@@ -4,7 +4,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { loadBoardRow } from "./board";
 import { type PrRetryBlock, prRetryBlock } from "./dispatch";
 import type { Db, Queryable, Tx } from "./pool";
-import { accounts, events, jobs, members } from "./schema";
+import { events, jobs, members } from "./schema";
 import { insertEvents, type NewEvent, withRetries } from "./store";
 import { commandIdOf } from "./jobs";
 import { streamHead } from "./read";
@@ -226,24 +226,23 @@ async function holdsActiveSeat(tx: Tx, actor: ActorId): Promise<boolean> {
   const user = parseActor(actor);
   if (user.kind !== "user") return false;
   const seats = await tx
-    .select({ login: members.login })
+    .select({ email: members.email })
     .from(members)
-    .innerJoin(accounts, and(eq(accounts.providerId, "github"), eq(accounts.accountId, members.githubId)))
-    .where(and(eq(accounts.userId, user.id), eq(members.state, "active")))
-    .for("share", { of: members });
+    .where(and(eq(members.userId, user.id), eq(members.state, "active")))
+    .for("share");
   return seats.length > 0;
 }
 
 /**
- * The owner's forced hand back of a job one of `drivers` holds, written inside a member's removal. A removal must not leave a
+ * The owner's forced hand back of a job `driver` holds, written inside a member's removal. A removal must not leave a
  * removed member driving, so it also hands back past an open command: the steer names that command, and the reactor runs the
  * steer's turn only after the command ends.
  */
-export async function handBackFrom(tx: Tx, by: ActorId, job: JobId, drivers: readonly ActorId[], requestId: string): Promise<boolean> {
+export async function handBackFrom(tx: Tx, by: ActorId, job: JobId, driver: ActorId, requestId: string): Promise<boolean> {
   const [locked] = await tx.select({ id: jobs.id }).from(jobs).where(eq(jobs.id, job)).for("update");
   const row = locked ? await loadBoardRow(tx, job) : null;
   const held = row?.driver?.by;
-  if (!row || !held || !drivers.includes(held)) return false;
+  if (!row || held !== driver) return false;
   const { open, unpushed } = row.commands;
   const handed = handBackSteer(row.stage, null, open ? [...unpushed, open] : unpushed);
   await writeDriverChange(tx, by, job, row, { how: "force", driver: null, note: null }, "steer" in handed ? handed.steer : null, requestId);

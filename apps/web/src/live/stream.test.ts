@@ -8,15 +8,13 @@ import { afterAll, beforeAll, describe, expect, test } from "@factory/testing/te
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import pg from "pg";
-import { createAuth } from "../auth";
-import { OCTOCAT, signIn } from "../test-sign-in";
+import { MEMBER_EMAIL, OWNER_EMAIL, signIn, testAuth } from "../test-sign-in";
 import { FEED_PAGE, FEED_TIMING, type FeedTiming } from "./feed-stream";
 import { createHub, type JobHub } from "./hub";
 import { loadJobView, loadOlderRows } from "./job-view";
 import { EMPTY_VIEW, foldFeed, TIMELINE_WINDOW, withOlder } from "./timeline";
 import { type StreamDeps, streamJob } from "./stream-route";
 
-const AUTH = { secret: "test-secret-at-least-thirty-two-characters", baseURL: "http://factory.test", github: { clientId: "id", clientSecret: "secret" }, ownerLogin: "octocat", ownerId: undefined };
 const notice = (seq: number): ParsedLine => ({ kind: "event", seq, event: { type: "driver.notice", payload: { level: "info", code: `n${seq}`, message: "" } } });
 
 type Frame = { id?: string; data?: string; retry?: number; comment?: string };
@@ -71,14 +69,14 @@ describeDb("the job stream on Postgres, LISTEN and Better Auth", () => {
   let db: Database;
   let hub: JobHub;
   let cookie: string;
-  const auth = () => createAuth(AUTH, db.db);
+  const site = (ownerEmail = OWNER_EMAIL) => testAuth(db.db, { ownerEmail });
 
   beforeAll(async () => {
     database = await freshDatabase({ setup: migrate });
     db = createDatabase(database.url, 6);
     await seedRepo(db.db, RepoFullName.parse("acme/web"));
     hub = createHub(database.url);
-    ({ cookie } = await signIn(auth(), OCTOCAT));
+    cookie = await signIn(site());
   });
   afterAll(async () => {
     await hub?.close();
@@ -87,7 +85,7 @@ describeDb("the job stream on Postgres, LISTEN and Better Auth", () => {
   });
 
   const deps = (over: Partial<StreamDeps> = {}): StreamDeps => ({
-    isAdmitted: async (headers) => (await auth().admit(headers)).kind === "admitted",
+    isAdmitted: async (headers) => (await site().auth.admit(headers)).kind === "admitted",
     exists: async (job) => (await db.db.select({ id: schema.jobs.id }).from(schema.jobs).where(eq(schema.jobs.id, job))).length > 0,
     read: (job, after) => readJobFeed(db.db, job, after),
     hub,
@@ -325,11 +323,11 @@ describeDb("the job stream on Postgres, LISTEN and Better Auth", () => {
 
     test("a session the owner check now refuses gets a 401", async () => {
       const c = await claim();
-      const ownerChanged = deps({ isAdmitted: async (headers) => (await createAuth({ ...AUTH, ownerLogin: "hubot" }, db.db).admit(headers)).kind === "admitted" });
-      const { cookie: own } = await signIn(auth(), OCTOCAT);
+      const ownerChanged = deps({ isAdmitted: async (headers) => (await site(MEMBER_EMAIL).auth.admit(headers)).kind === "admitted" });
+      const own = await signIn(site());
       const response = await streamJob(new Request(`http://factory.test/api/jobs/x/stream`, { headers: { cookie: own } }), c.job, ownerChanged);
       expect(response.status).toBe(401);
-      ({ cookie } = await signIn(auth(), OCTOCAT));
+      cookie = await signIn(site());
     });
 
     async function closes(next: ReturnType<typeof frames>, withinMs: number): Promise<number> {
@@ -345,7 +343,7 @@ describeDb("the job stream on Postgres, LISTEN and Better Auth", () => {
 
     test("an open stream closes within the owner check interval after its session is deleted", async () => {
       const c = await claim();
-      const { cookie: own } = await signIn(auth(), OCTOCAT);
+      const own = await signIn(site());
       const { response, abort } = open(c, { headers: { cookie: own }, timing: { ...FEED_TIMING, ownerCheckMs: 200 } });
       const next = frames(await response);
       await drain(next, 3);
@@ -357,26 +355,26 @@ describeDb("the job stream on Postgres, LISTEN and Better Auth", () => {
         expect(again.status, "and its reconnect gets a 401").toBe(401);
       } finally {
         abort.abort();
-        ({ cookie } = await signIn(auth(), OCTOCAT));
+        cookie = await signIn(site());
       }
     });
 
     test("an open stream closes within the owner check interval after the owner config changes", async () => {
       const c = await claim();
-      let ownerLogin = "octocat";
+      let ownerEmail = OWNER_EMAIL;
       const { response, abort } = open(c, {
-        isAdmitted: async (headers) => (await createAuth({ ...AUTH, ownerLogin }, db.db).admit(headers)).kind === "admitted",
+        isAdmitted: async (headers) => (await site(ownerEmail).auth.admit(headers)).kind === "admitted",
         timing: { ...FEED_TIMING, ownerCheckMs: 200 },
       });
       const next = frames(await response);
       await drain(next, 3);
       expect(await nextEvent(next, 300), "still open while the owner is octocat").toBe("timeout");
       try {
-        ownerLogin = "hubot";
+        ownerEmail = MEMBER_EMAIL;
         expect(await closes(next, 1_000)).toBeLessThan(400);
       } finally {
         abort.abort();
-        ({ cookie } = await signIn(auth(), OCTOCAT));
+        cookie = await signIn(site());
       }
     });
 

@@ -34,7 +34,7 @@ describe("the activity catalog", () => {
   });
 });
 
-const subjectOf = (e: ActivityEntry) => (e.subject.kind === "job" ? e.subject.job : e.subject.kind === "member" ? `member ${e.subject.login}` : "settings");
+const subjectOf = (e: ActivityEntry) => (e.subject.kind === "job" ? e.subject.job : e.subject.kind === "member" ? `member ${e.subject.email}` : "settings");
 
 describeDb("activity on Postgres", () => {
   let database: TestDatabase;
@@ -45,9 +45,9 @@ describeDb("activity on Postgres", () => {
     database = await freshDatabase({ setup: migrate });
     pg = createDatabase(database.url, 4);
     await seedRepo(pg.db, RepoFullName.parse("acme/web"));
-    await pg.db.insert(users).values({ id: "owner1", name: "Octo Cat", email: "octocat@example.test", githubLogin: "octocat" });
+    await pg.db.insert(users).values({ id: "owner1", name: "Octo Cat", email: "octocat@example.test" });
     await pg.db.insert(accounts).values({ id: "acc1", userId: "owner1", providerId: "github", accountId: "583231" });
-    await pg.db.insert(ownerBinding).values({ githubId: "583231", githubLogin: "octocat" });
+    await pg.db.insert(ownerBinding).values({ userId: "owner1", email: "octocat@example.test" });
   });
   afterAll(async () => {
     await pg?.end();
@@ -103,23 +103,23 @@ describeDb("activity on Postgres", () => {
     expect(page.entries.map((e) => [subjectOf(e), e.action])).toEqual([[c.job, "filed"]]);
   });
 
-  test("a seat's invite, join and removal are listed under the login, with no job", async () => {
-    const invited = await inviteMember(pg.db, { login: "Hubot", by: OWNER, requestId: randomUUID(), ownerLogin: "octocat", now: new Date() });
+  test("a seat's invite, join and removal are listed under the address, with no job", async () => {
+    const invited = await inviteMember(pg.db, { email: "Hubot@example.test", by: OWNER, requestId: randomUUID(), ownerEmail: "octocat@example.test", now: new Date() });
     expect(invited.kind).toBe("invited");
-    expect(await joinMember(pg.db, { login: "hubot", githubId: "480938", githubLogin: "Hubot", atVersion: 1 })).toBe("joined");
-    expect(await removeMember(pg.db, { login: "hubot", by: OWNER, requestId: randomUUID(), now: new Date() })).toMatchObject({ kind: "removed", was: "member" });
+    expect(await joinMember(pg.db, { email: "hubot@example.test", userId: "hubot1", atVersion: 1 })).toBe("joined");
+    expect(await removeMember(pg.db, { email: "hubot@example.test", by: OWNER, requestId: randomUUID(), now: new Date() })).toMatchObject({ kind: "removed", was: "member" });
     const page = await listActivity(pg.db, { limit: 3 });
     expect(page.entries.map((e) => [subjectOf(e), e.action, e.actor])).toEqual([
-      ["member hubot", "removed", OWNER],
-      ["member hubot", "joined", "Hubot"],
-      ["member hubot", "invited", OWNER],
+      ["member hubot@example.test", "removed", OWNER],
+      ["member hubot@example.test", "joined", actorOf("hubot1")],
+      ["member hubot@example.test", "invited", OWNER],
     ]);
   });
 
   test("resolveActors leaves a legacy login as written, and shows a GitHub actor as @login", async () => {
     const outsider = githubActor(4242, "outside-dev");
     expect(await resolveActors(pg.db, [OWNER, "hubot", "factory", actorOf("gone"), outsider])).toEqual({
-      [OWNER]: "octocat",
+      [OWNER]: "octocat@example.test",
       hubot: "hubot",
       factory: "factory",
       "user:gone": "user:gone",
@@ -133,22 +133,22 @@ describeDb("activity on Postgres", () => {
   });
 
   test("ownerPrincipal is the bound owner's user, the one ops tasks act as", async () => {
-    expect(await ownerPrincipal(pg.db)).toEqual({ id: "owner1", actor: OWNER, login: "octocat", role: "owner" });
+    expect(await ownerPrincipal(pg.db)).toEqual({ id: "owner1", actor: OWNER, email: "octocat@example.test", role: "owner" });
   });
 
   test("a GitHub user id finds the principal whose account links it, and no one else", async () => {
-    expect(await principalOfGitHubUser(pg.db, 583231)).toEqual({ id: "owner1", actor: OWNER, login: "octocat", role: "owner" });
+    expect(await principalOfGitHubUser(pg.db, 583231)).toEqual({ id: "owner1", actor: OWNER, email: "octocat@example.test", role: "owner" });
     expect(await principalOfGitHubUser(pg.db, 4242)).toBeNull();
   });
 
   test("an active member's GitHub id finds that member with member rights, until the seat is removed", async () => {
-    await pg.db.insert(users).values({ id: "mona1", name: "Mona", email: "mona@example.test", githubLogin: "monalisa" });
+    await pg.db.insert(users).values({ id: "mona1", name: "Mona", email: "mona@example.test" });
     await pg.db.insert(accounts).values({ id: "acc-mona", userId: "mona1", providerId: "github", accountId: "583999" });
     expect(await principalOfGitHubUser(pg.db, 583999), "a linked account with no seat is no one").toBeNull();
-    expect((await inviteMember(pg.db, { login: "monalisa", by: OWNER, requestId: randomUUID(), ownerLogin: "octocat", now: new Date() })).kind).toBe("invited");
-    expect(await joinMember(pg.db, { login: "monalisa", githubId: "583999", githubLogin: "monalisa", atVersion: 1 })).toBe("joined");
-    expect(await principalOfGitHubUser(pg.db, 583999)).toEqual({ id: "mona1", actor: actorOf("mona1"), login: "monalisa", role: "member" });
-    await removeMember(pg.db, { login: "monalisa", by: OWNER, requestId: randomUUID(), now: new Date() });
+    expect((await inviteMember(pg.db, { email: "mona@example.test", by: OWNER, requestId: randomUUID(), ownerEmail: "octocat@example.test", now: new Date() })).kind).toBe("invited");
+    expect(await joinMember(pg.db, { email: "mona@example.test", userId: "mona1", atVersion: 1 })).toBe("joined");
+    expect(await principalOfGitHubUser(pg.db, 583999)).toEqual({ id: "mona1", actor: actorOf("mona1"), email: "mona@example.test", role: "member" });
+    await removeMember(pg.db, { email: "mona@example.test", by: OWNER, requestId: randomUUID(), now: new Date() });
     expect(await principalOfGitHubUser(pg.db, 583999)).toBeNull();
   });
 });

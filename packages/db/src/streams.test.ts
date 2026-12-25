@@ -2,9 +2,9 @@ import { AttemptNumber, jobId } from "@factory/core";
 import { expect, test } from "@factory/testing/test";
 import { accountStream, attemptStream, InvalidStream, memberStream, parseStream, SETTINGS_STREAM, sourceStream } from "./streams";
 
-test("a member stream names one lowercase GitHub login and no job", () => {
-  expect(parseStream(memberStream("mona-lisa"))).toEqual({ kind: "member", login: "mona-lisa" });
-  for (const stream of ["member:Hubot", "member:", "member:-hubot", "member:a:b"]) expect(() => parseStream(stream)).toThrow(InvalidStream);
+test("a member stream names one lowercase email address and no job", () => {
+  expect(parseStream(memberStream("mona-lisa@example.com"))).toEqual({ kind: "member", email: "mona-lisa@example.com" });
+  for (const stream of ["member:Hubot@example.com", "member:", "member:hubot", "member:a:b@example.com"]) expect(() => parseStream(stream)).toThrow(InvalidStream);
 });
 
 test("an attempt stream splits on its last #, since a GitHub job id has one of its own", () => {

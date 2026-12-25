@@ -1,5 +1,5 @@
 // Adapted from render-examples/software-factory (MIT, © 2026 Render Services, Inc.), app/threads/index.ts@21ce196
-import { AttemptNumber, CommandId, ConnectedSource, GITHUB_LOGIN, JobId, RepoFullName, Source, TurnId } from "@factory/core";
+import { AttemptNumber, CommandId, ConnectedSource, EMAIL, JobId, RepoFullName, Source, TurnId } from "@factory/core";
 import { z } from "zod";
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/;
@@ -15,7 +15,7 @@ export type StreamKey =
   | { kind: "turn"; turn: TurnId }
   | { kind: "delivery"; source: Source; delivery: DeliveryId }
   | { kind: "command"; job: JobId; attempt: AttemptNumber; command: CommandId }
-  | { kind: "member"; login: string }
+  | { kind: "member"; email: string }
   | { kind: "settings" }
   | { kind: "repo"; repo: RepoFullName }
   | { kind: "account"; userId: string }
@@ -26,7 +26,7 @@ export const attemptStream = (job: JobId, attempt: AttemptNumber) => `attempt:${
 export const turnStream = (turn: TurnId) => `turn:${turn}`;
 export const deliveryStream = (source: Source, delivery: DeliveryId) => `delivery:${source}:${delivery}`;
 export const commandStream = (job: JobId, attempt: AttemptNumber, command: CommandId) => `command:${job}#${attempt}:${command}`;
-export const memberStream = (login: string) => `member:${login}`;
+export const memberStream = (email: string) => `member:${email}`;
 export const SETTINGS_STREAM = "settings:workspace";
 export const repoStream = (repo: RepoFullName) => `repo:${repo}`;
 export const accountStream = (userId: string) => `account:${userId}`;
@@ -76,7 +76,7 @@ export function parseStream(stream: string): StreamKey {
       break;
     }
     case "member":
-      if (GITHUB_LOGIN.test(rest)) return { kind: "member", login: rest };
+      if (EMAIL.test(rest)) return { kind: "member", email: rest };
       break;
     case "settings":
       if (stream === SETTINGS_STREAM) return { kind: "settings" };

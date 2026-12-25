@@ -33,7 +33,7 @@ A larger example with a sandbox is `connectLogin` in `apps/workflows/src/connect
    - Load the current state first and return early when the work is already done.
    - Write through the functions in `packages/db`. They dedupe by idempotency key. Never write the `jobs`, `attempts` or `turns` tables directly.
 
-5. Add a `withXDeps(run, env = process.env)` function to `apps/workflows/src/services.ts`. Call `required(env, ...)` with every variable it needs, open the database with `openCurrentDatabase`, call `run`, and close the database in `finally`. Copy `withConfigureWebhookDeps`. Add any new variable to `render.yaml` and `.env.example`.
+5. Add a `withXDeps(run, env = process.env)` function to `apps/workflows/src/services.ts`. Call `platformOf(env, ...)` with every variable it needs besides `DATABASE_URL`, or `required(env, ...)` when it needs no sandbox, task or public URL. Then call `run` inside `withDatabase`, which waits for the schema and closes the database in `finally`. Copy `withConfigureWebhookDeps`. Add any new variable to `render.yaml` and `.env.example`.
 
 6. Register the task in `apps/workflows/src/index.ts`. Copy the `configureWebhook` registration:
 

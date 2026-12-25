@@ -2,11 +2,11 @@ import { actorOf, type ConnectedSource, type Principal } from "@factory/core";
 import { clip, type EventSpec, identityLinked, identityUnlinked } from "@factory/events";
 import { and, asc, eq, inArray, ne, sql } from "drizzle-orm";
 import type { z } from "zod";
-import { principalOfGitHubUser } from "./actors";
+import { principalOfUser } from "./actors";
 import type { Db, Queryable, Tx } from "./pool";
 import { streamHead } from "./read";
 import { wasRecorded } from "./repos";
-import { accounts, identityLinks, users } from "./schema";
+import { identityLinks, users } from "./schema";
 import { insertEvents } from "./store";
 import { accountStream } from "./streams";
 
@@ -96,16 +96,13 @@ export async function identitiesOf(db: Queryable, userId: string): Promise<Ident
 
 /**
  * The principal a linked external account acts as, when the link was proved in `workspaceId`, the workspace the factory is
- * connected to now. It resolves through the user's GitHub account and the same seat rule as GitHub actors, so a removed
+ * connected to now. It resolves through the same seat rule as every other way in, so a removed
  * member's links stop acting on the next request, and a re-invite restores them, with no write.
  */
 export async function principalOfExternal(db: Queryable, provider: ConnectedSource, externalId: string, workspaceId: string): Promise<Principal | null> {
   const [linked] = await db
-    .select({ userId: identityLinks.userId, githubId: accounts.accountId })
+    .select({ userId: identityLinks.userId })
     .from(identityLinks)
-    .innerJoin(accounts, and(eq(accounts.userId, identityLinks.userId), eq(accounts.providerId, "github")))
     .where(and(eq(identityLinks.provider, provider), eq(identityLinks.externalId, externalId), eq(identityLinks.workspaceId, workspaceId)));
-  if (!linked) return null;
-  const principal = await principalOfGitHubUser(db, Number(linked.githubId));
-  return principal?.id === linked.userId ? principal : null;
+  return linked ? principalOfUser(db, linked.userId) : null;
 }

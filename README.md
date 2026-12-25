@@ -74,7 +74,7 @@ Everything runs on [Render](https://render.com). One Blueprint (`render.yaml`) c
 - **Step in at any point.** Answer a question, steer the agent mid-turn, interrupt it, or take the job over and finish it yourself.
 - **Merges you can trust.** Per repo autonomy (**Off**, **Trial**, **Auto**). Auto merges only green, conflict-free PRs the agent is confident about, and reverts a merge that turns `main` red. Trial records what it would have done.
 - **Every step on the record.** An append-only event log you can replay. The board, the timeline and the spend are rebuilt from it.
-- **Your team, your account.** Invite members with roles. Sign in with GitHub or a passkey. Credentials are sealed with a key only your Render account holds.
+- **Your team, your account.** Invite members by email, with roles. Sign in with a six-digit code sent to your address. Credentials are sealed with a key only your Render account holds.
 
 ## The pieces
 
@@ -99,36 +99,38 @@ Everything runs on [Render](https://render.com). One Blueprint (`render.yaml`) c
 
 ## Deploy your factory
 
-You need a Render account with a payment method, a GitHub account that can install apps on your repositories, and a credential for at least one agent (an Anthropic, OpenAI, Cursor or xAI key, or a subscription login). Every step happens in a browser. It takes about 15 minutes, most of it the first build.
+You need a Render account with a payment method, a GitHub account that can install apps on your repositories, a [Nylas](https://www.nylas.com) account with a verified sending domain (it mails the sign-in codes), and a credential for at least one agent (an Anthropic, OpenAI, Cursor or xAI key, or a subscription login). Every step happens in a browser. It takes about 15 minutes, most of it the first build.
 
-1. **Create a GitHub OAuth app** for sign-in at [GitHub developer settings](https://github.com/settings/applications/new), with placeholder URLs for now. Copy its client ID and a new client secret.
-2. **Create a Render API key** in [Render account settings](https://dashboard.render.com/u/settings#api-keys).
+1. **Create a GitHub OAuth app** at [GitHub developer settings](https://github.com/settings/applications/new), with placeholder URLs for now. People connect their GitHub account through it. It signs nobody in. Copy its client ID and a new client secret.
+2. **Create a Render API key** in [Render account settings](https://dashboard.render.com/u/settings#api-keys), and a Nylas API key in the Nylas dashboard.
 3. **Click [Deploy to Render](https://render.com/deploy?repo=https://github.com/ski043/marshal-factory-v2)** and fill in the values below. Wait until `factory-web` is **Live**.
-4. **Point the OAuth app at your dashboard.** Open the `factory-web` URL. Until you first sign in, its sign-in page shows the exact Homepage URL and Authorization callback URL with copy buttons and a link to [GitHub developer settings](https://github.com/settings/developers). Paste both into the OAuth app and save.
-5. **Sign in and open Setup.** The `/setup` page walks you through the rest and ticks each step off: a passkey, backing up the encryption key, the GitHub App, a harness, the base snapshot and your first repository.
+4. **Set the dashboard URL.** On `factory-web` in Render, add `BETTER_AUTH_URL` with the service's URL. The dashboard does not start without it.
+5. **Sign in and open Setup.** Type your owner email, then the code from the mail. The `/setup` page walks you through the rest and ticks each step off: connecting your GitHub account, backing up the encryption key, the GitHub App, a harness, the base snapshot and your first repository.
 
 | Variable | Value |
 |---|---|
 | `RENDER_API_KEY` | The Render API key. |
 | `GITHUB_CLIENT_ID` | The OAuth app's client ID. |
 | `GITHUB_CLIENT_SECRET` | The OAuth app's client secret. |
-| `FACTORY_OWNER_GITHUB_LOGIN` | Your GitHub login. Only this account can sign in as the owner. |
+| `FACTORY_OWNER_EMAIL` | Your email address. Signing in with it makes you the owner. |
+| `NYLAS_API_KEY` | The Nylas API key. |
+| `EMAIL_FROM` | The sender of the mail, on your verified domain, for example `Marshal Factory <codes@example.com>`. |
 | `ANTHROPIC_API_KEY` | Optional. Leave it empty if you use only Codex, Cursor or Grok, or a Claude subscription login. |
 
 <details>
 <summary><b>Why the OAuth app needs a second edit</b></summary>
 
-GitHub sends the sign-in callback only to the URL registered on the OAuth app. Render picks the dashboard URL when it creates the service, often with a random suffix, and GitHub OAuth apps have no manifest flow and no API. So you can register the real URL only after the first deploy. You do this edit once.
+GitHub sends people back only to the URL registered on the OAuth app. Render picks the dashboard URL when it creates the service, often with a random suffix, and GitHub OAuth apps have no manifest flow and no API. So you can register the real URL only after the first deploy. You do this edit once. **Settings › Account** shows the exact Homepage URL and Authorization callback URL, with copy buttons, until you connect your GitHub account.
 
-Signing in through the GitHub App instead would not remove this step. The App is private to your account, and GitHub lets only the account that owns a private App authorize it, so the people you invite could not sign in. [Why sign-in keeps its own OAuth app](docs/architecture.md#why-sign-in-keeps-its-own-oauth-app) has the details.
+The GitHub App cannot do this job. The App is private to your account, so the people you invite could not authorize it. [Why GitHub accounts connect through an OAuth app](docs/architecture.md#why-github-accounts-connect-through-an-oauth-app) has the details.
 
 </details>
 
 <details>
 <summary><b>Each Setup step in detail</b></summary>
 
-1. Open the dashboard URL and sign in with GitHub as the owner.
-2. Open **Settings › Account** and click **Add passkey**. A passkey signs you in when GitHub is unavailable.
+1. Open the dashboard URL and sign in as the owner: type your `FACTORY_OWNER_EMAIL` address, then the six-digit code from the mail. If mail is broken, `pnpm run owner:code` prints a code. It needs the factory's database and sign-in settings, so only an operator can run it.
+2. Open **Settings › Account**. Paste the two URLs it shows into the OAuth app in [GitHub developer settings](https://github.com/settings/developers) and save. Then click **Connect GitHub**. The GitHub App must belong to the account you connect.
 3. Open **Setup › Encryption key**. Copy the `FACTORY_ENCRYPTION_KEY` value from the `factory-shared` environment group in Render into a password manager, then click **I've saved it**. Until you do, Render holds the only copy, and every sealed credential depends on it. The factory never shows the key.
 4. Open **Setup › GitHub App**. Click **Create GitHub App** and confirm on GitHub. GitHub creates the App with its webhook already pointed at the factory and a secret the factory stores, so there is nothing to configure.
 5. On the same page, click **Install on repositories** and pick the repositories the factory may work on. The **Webhook** card reads **Waiting for the first delivery** until GitHub sends one, on the install or the next push or pull request, and then **Working**. If none ever arrives, check that **Active** is ticked under **Webhook** in the App's settings, then click **Reset webhook**.

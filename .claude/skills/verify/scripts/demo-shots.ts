@@ -6,23 +6,22 @@
  * webhook would have left, the way checks/health.ts does, before it shoots /health.
  */
 import { createDatabase, recordHeartbeat } from "@factory/db";
-import { webhookUrl } from "@factory/github";
 import { webhookRequest } from "@factory/testing";
-import { $ } from "bun";
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { chromium, type Page } from "playwright";
+import { webhookUrl } from "../../../../packages/github/src";
+import { rows } from "./db";
 import { DEMO_REPOS, ENDING, PR_JOBS } from "./demo-jobs";
 import { serveFakeGitHub } from "./fake-github";
+import { REPO_ROOT, runDir, runEnv } from "./run";
 
-const REPO_ROOT = join(import.meta.dir, "../../../..");
-const RUN_DIR = process.env.VERIFY_RUN_DIR ?? join(REPO_ROOT, ".verify/current");
 const DEMO_DIR = join(REPO_ROOT, ".verify/demo");
 const OUT = join(REPO_ROOT, "docs/images");
-const env = Object.fromEntries([...readFileSync(join(RUN_DIR, "env"), "utf8").matchAll(/^([A-Z_]+)=(.*)$/gm)].map((m) => [m[1]!, m[2]!]));
+const env = runEnv();
 const base = env.VERIFY_BASE_URL ?? "";
 const hero = JSON.parse(readFileSync(join(DEMO_DIR, "hero.json"), "utf8")) as { job: string; video: string; openedAt: number };
-const rows = async (query: string) => (await $`${join(import.meta.dir, "db.sh")} rows ${query}`.quiet().text()).trim();
 const jobPath = (id: string) => `/jobs/${encodeURIComponent(id)}`;
 const panelJob = await rows(`select id from jobs where title = '${ENDING[0]?.title}'`);
 
@@ -102,7 +101,7 @@ async function shoot(only: string[]) {
   try {
     await healthReadings(served);
     for (const theme of ["light", "dark"] as const) {
-      const context = await browser.newContext({ baseURL: base, viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, colorScheme: theme, storageState: join(RUN_DIR, "owner.json") });
+      const context = await browser.newContext({ baseURL: base, viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, colorScheme: theme, storageState: join(runDir(), "owner.json") });
       const page = await context.newPage();
       page.on("pageerror", (error) => console.error(`demo-shots: page error ${error.message}`));
       for (const shot of SHOTS.filter((s) => only.length === 0 || only.includes(s.name))) {
@@ -132,7 +131,7 @@ async function gif() {
   const seconds = Number(process.env.DEMO_GIF_SECONDS ?? 10);
   const speed = Number(process.env.DEMO_GIF_SPEED ?? 1.5);
   const filters = `setpts=PTS/${speed},fps=12,scale=1200:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=128:stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle`;
-  await $`ffmpeg -y -loglevel error -ss ${start} -t ${seconds * speed} -i ${hero.video} -filter_complex ${filters} ${file}`;
+  execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-ss", String(start), "-t", String(seconds * speed), "-i", hero.video, "-filter_complex", filters, file]);
   console.log(`demo-shots: ${file} ${Math.round(statSync(file).size / 1024)} KB`);
 }
 

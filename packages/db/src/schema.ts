@@ -283,7 +283,6 @@ export const users = pgTable("users", {
   email: text("email").notNull().unique(),
   emailVerified: boolean("email_verified").notNull().default(false),
   image: text("image"),
-  githubLogin: text("github_login").notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
@@ -314,6 +313,8 @@ export const accounts = pgTable(
       .references(() => users.id, { onDelete: "cascade" }),
     providerId: text("provider_id").notNull(),
     accountId: text("account_id").notNull(),
+    /** The provider's name for the account, such as a GitHub login. It is for display: logins can be reassigned, so `accountId` is the identity. */
+    login: text("login"),
     accessToken: text("access_token"),
     refreshToken: text("refresh_token"),
     idToken: text("id_token"),
@@ -340,15 +341,13 @@ export const verifications = pgTable(
   (t) => [index("verifications_identifier").on(t.identifier)],
 );
 
-/** A projection of the `member:<login>` streams: one row per invited login, kept after removal so it can be invited again. */
+/** A projection of the `member:<email>` streams: one row per invited address, kept after removal so it can be invited again. */
 export const members = pgTable(
   "members",
   {
-    login: text("login").primaryKey(),
+    email: text("email").primaryKey(),
     state: text("state").$type<SeatState>().notNull(),
-    githubId: text("github_id"),
-    githubLogin: text("github_login"),
-    tokenHash: text("token_hash"),
+    userId: text("user_id"),
     expiresAt: timestamp("expires_at", { withTimezone: true }),
     invitedBy: text("invited_by").$type<ActorId>().notNull(),
     invitedAt: timestamp("invited_at", { withTimezone: true }).notNull(),
@@ -357,41 +356,27 @@ export const members = pgTable(
     version: integer("version").notNull(),
   },
   (t) => [
-    uniqueIndex("members_active_github_id").on(t.githubId).where(sql`${t.state} = 'active'`),
+    uniqueIndex("members_active_user").on(t.userId).where(sql`${t.state} = 'active'`),
     check("members_state", sql`${t.state} in (${SEAT_STATE_LIST})`),
-    check("members_invited_has_token", sql`${t.state} <> 'invited' or (${t.tokenHash} is not null and ${t.expiresAt} is not null)`),
-    check("members_active_has_account", sql`${t.state} <> 'active' or ${t.githubId} is not null`),
+    check("members_invited_expires", sql`${t.state} <> 'invited' or ${t.expiresAt} is not null`),
+    check("members_active_has_user", sql`${t.state} <> 'active' or ${t.userId} is not null`),
   ],
 );
 
-/** Better Auth's passkey model: `publicKey` is the base64 COSE key, `transports` a comma-separated list. */
-export const passkeys = pgTable(
-  "passkeys",
-  {
-    id: text("id").primaryKey(),
-    name: text("name"),
-    publicKey: text("public_key").notNull(),
-    userId: text("user_id")
-      .notNull()
-      .references(() => users.id, { onDelete: "cascade" }),
-    credentialID: text("credential_id").notNull().unique(),
-    counter: integer("counter").notNull(),
-    deviceType: text("device_type").notNull(),
-    backedUp: boolean("backed_up").notNull(),
-    transports: text("transports"),
-    aaguid: text("aaguid"),
-    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow(),
-  },
-  (t) => [index("passkeys_user").on(t.userId)],
-);
+/** How often one key, such as an address asking for sign-in codes, was used in its current window. Shared by every instance of the app. */
+export const rateLimits = pgTable("rate_limits", {
+  key: text("key").primaryKey(),
+  hits: integer("hits").notNull(),
+  endsAt: timestamp("ends_at", { withTimezone: true }).notNull(),
+}, (t) => [index("rate_limits_ends_at").on(t.endsAt)]);
 
-/** Logins can be reassigned on GitHub; ids cannot. */
+/** The user who signed in with the owner's email address. */
 export const ownerBinding = pgTable(
   "owner_binding",
   {
     singleton: boolean("singleton").primaryKey().default(true),
-    githubId: text("github_id").notNull(),
-    githubLogin: text("github_login").notNull(),
+    userId: text("user_id").notNull(),
+    email: text("email").notNull(),
     boundAt: timestamp("bound_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [check("owner_binding_one_row", sql`${t.singleton}`)],
@@ -447,7 +432,7 @@ export const connections = pgTable(
 
 const CONNECTED_SOURCE_LIST = sql.raw(CONNECTED_SOURCES.map((source) => `'${source}'`).join(", "));
 
-/** A Slack or Linear account a factory user proved they control. It names who acts, and never admits anyone: admission reads only `accounts`. */
+/** A Slack or Linear account a factory user proved they control. It names who acts, and never admits anyone: admission reads only the email address. */
 export const identityLinks = pgTable(
   "identity_links",
   {
@@ -635,7 +620,7 @@ export const llmClosedTurns = pgTable("llm_closed_turns", {
   closedAt: timestamp("closed_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
-export const authTables = { user: users, session: sessions, account: accounts, verification: verifications, passkey: passkeys };
+export const authTables = { user: users, session: sessions, account: accounts, verification: verifications };
 
 /** One row per Workflow task run: how many attempts of it have started, since a plain Render task is not told its attempt number. */
 export const taskAttempts = pgTable(

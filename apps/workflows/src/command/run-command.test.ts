@@ -56,7 +56,7 @@ function stopper(fails: () => boolean = () => false) {
   return { stop, stops };
 }
 
-function fakeRender(status: (runId: string) => RunStatus = () => "running") {
+function fakePlatform(status: (runId: string) => RunStatus = () => "running") {
   const runs = new Map<string, string>();
   const starts: { task: TaskName; args: unknown[]; key: string }[] = [];
   const tasks: TaskStarter = {
@@ -143,7 +143,7 @@ describeDb("runCommand against Postgres", () => {
       { after: 0, stream: "stderr", data: filler.repeat(3_000) },
       { after: 0, stream: "stdout", data: "past the cap\n" },
     ]);
-    const { tasks, starts } = fakeRender();
+    const { tasks, starts } = fakePlatform();
 
     const { stop, stops } = stopper();
     expect(await runCommand(commandDeps(exec, tasks, { stop }), RunCommandInput.parse({ job: c.job, attempt: c.attempt, id }))).toMatchObject({ outcome: "ok", truncated: true });
@@ -172,7 +172,7 @@ describeDb("runCommand against Postgres", () => {
     const c = await failedJob();
     const id = await ask(c, "for i in 1 2 3 4; do echo line $i; sleep 1; done");
     const over = new Set<string>();
-    const { tasks, starts } = fakeRender((runId) => (over.has(runId) ? "failed" : "running"));
+    const { tasks, starts } = fakePlatform((runId) => (over.has(runId) ? "failed" : "running"));
 
     expect(await advanceJob(jobDeps(tasks), { job: c.job })).toMatchObject({ waiting: "command" });
     const dispatched = starts.filter((s) => s.task === "runCommand");
@@ -207,7 +207,7 @@ describeDb("runCommand against Postgres", () => {
     const payload = { id, text: "ls", by: OWNER.actor, request_id: randomUUID() };
     await pg.db.transaction((tx) => insertEvents(tx, attemptStream(c.job, AttemptNumber.parse(1)), [{ type: commandRequested, source: "web", payload, idempotencyKey: `command-requested:${id}` }]));
     const { exec, calls } = scripted([]);
-    const { tasks } = fakeRender();
+    const { tasks } = fakePlatform();
     const input = RunCommandInput.parse({ job: c.job, attempt: 1, id });
 
     expect(await runCommand(commandDeps(exec, tasks), input)).toMatchObject({ outcome: "refused" });
@@ -219,7 +219,7 @@ describeDb("runCommand against Postgres", () => {
 
   test("a failed exec stops the command in its sandbox before it records lost, and records nothing when the stop fails", async () => {
     const c = await failedJob();
-    const { tasks } = fakeRender();
+    const { tasks } = fakePlatform();
     const dropped: CommandExec = async (_sandbox, _command, onData) => {
       onData("stdout", "migrating\n");
       throw new Error("the exec stream was reset");
@@ -235,7 +235,7 @@ describeDb("runCommand against Postgres", () => {
       return -1;
     };
     const after = stopper();
-    expect(await runCommand(commandDeps(verbKilled, tasks, { stop: after.stop }), RunCommandInput.parse({ job: c.job, attempt: c.attempt, id: killed })), "Render answers -1 when the driver verb itself was killed").toMatchObject({
+    expect(await runCommand(commandDeps(verbKilled, tasks, { stop: after.stop }), RunCommandInput.parse({ job: c.job, attempt: c.attempt, id: killed })), "The platform answers -1 when the driver verb itself was killed").toMatchObject({
       outcome: "lost",
       exitCode: null,
     });
@@ -251,7 +251,7 @@ describeDb("runCommand against Postgres", () => {
     const c = await failedJob();
     const id = await ask(c, "sleep 100");
     const over = new Set<string>();
-    const { tasks } = fakeRender((runId) => (over.has(runId) ? "failed" : "running"));
+    const { tasks } = fakePlatform((runId) => (over.has(runId) ? "failed" : "running"));
     expect(await advanceJob(jobDeps(tasks), { job: c.job })).toMatchObject({ waiting: "command" });
     const gone: CommandStop = async () => {
       throw Object.assign(new Error("sandbox not found"), { statusCode: 404 });

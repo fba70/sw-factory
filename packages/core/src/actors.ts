@@ -90,7 +90,7 @@ export const can = (role: Role, action: Action): boolean => CAN[role].has(action
 export interface Principal {
   id: string;
   actor: ActorId;
-  login: string;
+  email: string;
   role: Role;
 }
 
@@ -99,4 +99,4 @@ export type Actor = Pick<Principal, "actor" | "role">;
 
 export const AS_FACTORY: Actor = { actor: FACTORY_ACTOR, role: "owner" };
 
-export const principalOf = (user: { id: string; githubLogin: string }, role: Role): Principal => ({ id: user.id, actor: actorOf(user.id), login: user.githubLogin, role });
+export const principalOf = (user: { id: string; email: string }, role: Role): Principal => ({ id: user.id, actor: actorOf(user.id), email: user.email, role });

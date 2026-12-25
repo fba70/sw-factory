@@ -49,7 +49,7 @@ describeDb("starting a job from the New job form", () => {
     await database?.drop();
   });
 
-  const owner = principalOf({ id: "owner1", githubLogin: "octocat" }, "owner");
+  const owner = principalOf({ id: "owner1", email: "octocat@example.test" }, "owner");
   const dispatches = (job: string) =>
     pg.db.select().from(schema.events).where(and(eq(schema.events.job, job), eq(schema.events.type, "turn.dispatched")));
 
@@ -119,7 +119,7 @@ describeDb("a job at the running-jobs limit, in a database no other test shares"
     await database?.drop();
   });
 
-  const owner = principalOf({ id: "owner1", githubLogin: "octocat" }, "owner");
+  const owner = principalOf({ id: "owner1", email: "octocat@example.test" }, "owner");
 
   test("a new job at the limit is claimed with no turn and kicks the reactor; a resubmit claims it once; a freed slot goes to it before a newer job", async () => {
     const tasks = renderLike();
@@ -157,7 +157,7 @@ describeDb("a lost kick to the oldest waiting job", () => {
   test("a new job refused for an older waiter kicks that waiter, so one lost kick cannot stall the queue", async () => {
     const tasks = renderLike();
     const deps = { db: pg.db, tasks: async () => tasks, settings: { ...DEFAULT_SETTINGS, maxRunning: 1 } };
-    const owner = principalOf({ id: "owner1", githubLogin: "octocat" }, "owner");
+    const owner = principalOf({ id: "owner1", email: "octocat@example.test" }, "owner");
     const a = await startJob(deps, owner, NewJobForm.parse({ repo, submissionId: randomUUID(), task: "A" }));
     const b = await claimJob(pg.db, { source: "dashboard", externalId: randomUUID(), task: "B", repo, claimedBy: "octocat" }, deps.settings.maxRunning);
     expect(b.turn).toBeNull();

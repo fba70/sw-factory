@@ -110,8 +110,8 @@ Metrics are a filter: a feature request that moves none of these waits.
 
 **Team and auth**
 
-- Better Auth with GitHub OAuth and passkeys.
-- Roles: **owner** and **member**. The deployer names the owner's GitHub login at deploy (`FACTORY_OWNER_GITHUB_LOGIN`). That account's first sign-in binds the owner to its GitHub id, so a different account that later takes over the login is refused. The owner invites members.
+- Better Auth with a six-digit sign-in code sent by email. A GitHub account is a connection a signed-in person adds, not a way to sign in.
+- Roles: **owner** and **member**. The deployer names the owner's email address at deploy (`FACTORY_OWNER_EMAIL`). The owner invites members by email.
 - An activity log records who filed, answered, steered, took over, ran a command, merged or retried, and each change the owner makes on the Settings page.
 
 **Notifications**
@@ -140,8 +140,8 @@ Metrics are a filter: a feature request that moves none of these waits.
 
 ### 5.1 Deploy and set up (owner)
 
-1. Click **Deploy to Render** in the README. Render creates the Web Service, Workflow service, Postgres and Cron Job, and generates the factory's encryption and session secrets. The deploy form asks once each for the GitHub OAuth client id and secret, the owner's GitHub login, a Render API key and an optional Anthropic API key. After the first deploy, the owner edits the GitHub OAuth app's callback URL once, because the dashboard URL exists only then. The factory's GitHub App is private, so it can't serve as the sign-in app for invited members.
-2. Open the dashboard and sign in with GitHub as the owner login set at deploy. Add a passkey.
+1. Click **Deploy to Render** in the README. Render creates the Web Service, Workflow service, Postgres and Cron Job, and generates the factory's encryption and session secrets. The deploy form asks once each for the GitHub OAuth client id and secret, the owner's email address, the Nylas API key, the mail sender, a Render API key and an optional Anthropic API key. The dashboard URL exists only after the first deploy, so the owner then sets `BETTER_AUTH_URL` and edits the GitHub OAuth app's callback URL, once. The factory's GitHub App is private, so it can't be the app that invited members connect their GitHub account through.
+2. Open the dashboard and sign in with the code sent to the owner's email address. Connect a GitHub account.
 3. The setup checklist walks through:
    - creating the GitHub App (manifest flow, one click)
    - connecting at least one provider (API key or subscription login)
@@ -237,7 +237,7 @@ Priority: **P0** is required for V2, **P1** should ship with V2, and **P2** is n
 
 ### 6.7 Team, auth and secrets
 
-- **P0** Better Auth with GitHub OAuth and passkeys. Sign-up is closed except by invite, apart from the owner login set at deploy.
+- **P0** Better Auth with emailed six-digit sign-in codes. Sign-up is closed except by invite, apart from the owner email set at deploy. An invite is open for 7 days and holds no secret.
 - **P0** Roles:
   - **Owner:** everything.
   - **Member:** file, answer, steer, take over, approve merges, retry.

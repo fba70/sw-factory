@@ -9,7 +9,7 @@ import { afterAll, beforeAll, expect, test } from "@factory/testing/test";
 import { randomUUID } from "node:crypto";
 import { retryPr } from "./retry-pr";
 
-const OWNER = principalOf({ id: "owner1", githubLogin: "octocat" }, "owner");
+const OWNER = principalOf({ id: "owner1", email: "octocat@example.test" }, "owner");
 
 function renderLike(): TaskStarter & { keys: string[] } {
   const runs = new Map<string, string>();
@@ -97,18 +97,18 @@ describeDb("Retry PR", () => {
 
   test("retryPr while another person holds the job says so, records nothing and starts nothing", async () => {
     const claimed = await failedPr("not_installed");
-    const member = principalOf({ id: "member1", githubLogin: "hubot" }, "member");
+    const member = principalOf({ id: "member1", email: "hubot@example.test" }, "member");
     await seatMember(pg.db, member.actor);
     expect(await submitIntent(pg.db, async () => renderLike(), member, claimed.job, { kind: "take_over", displaces: null, requestId: randomUUID() })).toMatchObject({ ok: true });
     const tasks = renderLike();
-    expect(await retryPr({ db: pg.db, tasks: async () => tasks }, claimed.turn, OWNER)).toEqual({ kind: "refused", reason: "member1 has taken over this job. Only they can do this until they hand it back." });
+    expect(await retryPr({ db: pg.db, tasks: async () => tasks }, claimed.turn, OWNER)).toEqual({ kind: "refused", reason: "member1@seat.test has taken over this job. Only they can do this until they hand it back." });
     expect((await readStream(pg.db, `job:${claimed.job}`)).filter((e) => e.type === "pr_retry.requested")).toEqual([]);
     expect(tasks.keys).toEqual([]);
   });
 
-  test("Retry PR still records the intent when Render is unreachable, so the wake row carries it", async () => {
+  test("Retry PR still records the intent when the platform is unreachable, so the wake row carries it", async () => {
     const claimed = await failedPr("not_installed");
-    expect(await retryPr({ db: pg.db, tasks: () => Promise.reject(new Error("Render down")) }, claimed.turn, OWNER)).toEqual({ kind: "retrying" });
+    expect(await retryPr({ db: pg.db, tasks: () => Promise.reject(new Error("Platform down")) }, claimed.turn, OWNER)).toEqual({ kind: "retrying" });
     expect((await readStream(pg.db, `job:${claimed.job}`)).filter((e) => e.type === "pr_retry.requested")).toHaveLength(1);
   });
 });

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { RETRY, SandboxGroupId, TurnId } from "@factory/core";
 import { baseSnapshotStore, beginTaskAttempt, createDatabase, llmTurnToken, loadSettings, revivePr, reviveTurn, sealingKeysFrom, unsealRepoSecrets } from "@factory/db";
 import { loadDriverBundle } from "@factory/driver/host";
-import { baseProvision, localSandboxRoot, renderTasks, type SandboxApi, SandboxClient } from "@factory/sandbox";
+import { baseProvision, localSandboxRoot, localTasks, type SandboxApi, SandboxClient } from "@factory/sandbox";
 import { FAKE_ACP_AGENT, LocalSandboxApi, RUN_TS_SHELL } from "@factory/testing";
 import { linearEndpoint } from "@factory/sources/link";
 import { task } from "@renderinc/sdk/workflows";
@@ -48,7 +48,7 @@ async function withLocalDeps<T>(run: (deps: TurnDeps, wiring: JobWiring) => Prom
     const hash = baseProvision().hash;
     if (!(await baseSnapshotStore(database).findReady(hash, GROUP))) await seedReadyBaseSnapshot(database, hash, GROUP, "snp-local");
     const sandboxes = new SandboxClient(api as unknown as SandboxApi, { pollMs: 50 });
-    const tasks = renderTasks("local-dev", process.env.FACTORY_WORKFLOW_SLUG ?? "local", { localDev: true });
+    const tasks = localTasks(process.env);
     const driver = { bundle: loadDriverBundle(DRIVER_DIST), root: `${api.root}/factory`, credsRoot: `${api.root}/factory/creds` };
     const deps: TurnDeps = {
       db: database.db,

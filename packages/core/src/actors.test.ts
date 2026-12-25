@@ -47,6 +47,6 @@ describe("actors", () => {
   });
 
   test("a principal carries the user's actor id, not the login", () => {
-    expect(principalOf({ id: "u1", githubLogin: "octocat" }, "member")).toEqual({ id: "u1", actor: "user:u1" as ActorId, login: "octocat", role: "member" });
+    expect(principalOf({ id: "u1", email: "octocat@example.test" }, "member")).toEqual({ id: "u1", actor: "user:u1" as ActorId, email: "octocat@example.test", role: "member" });
   });
 });

@@ -16,7 +16,7 @@ test("dayPartAt splits the day at 5, 12 and 18, and calls the small hours night"
 
 test("homeSetupStep is the step /setup marks next, and stays quiet when only the first job or an optional step is left", async () => {
   const { setupChecklist } = await import("@factory/core");
-  const fresh = { passkey: true, keyBackedUp: true, gitHubApp: false, webhookSecret: false, providerConnected: false, serverKey: false, baseSnapshot: "not_started", enabledRepo: false, anyJob: false, linear: "none", slack: "none" } as const;
+  const fresh = { gitHubAccount: true, keyBackedUp: true, gitHubApp: false, webhookSecret: false, providerConnected: false, serverKey: false, baseSnapshot: "not_started", enabledRepo: false, anyJob: false, linear: "none", slack: "none" } as const;
   expect(homeSetupStep(setupChecklist(fresh))).toMatchObject({ id: "github_app", title: "Create the GitHub App", href: "/setup/github-app" });
   const onlyFirstJob = { ...fresh, gitHubApp: true, webhookSecret: true, providerConnected: true, baseSnapshot: "ready", enabledRepo: true } as const;
   expect(homeSetupStep(setupChecklist(onlyFirstJob)), "Home is where the first job is filed").toBeNull();

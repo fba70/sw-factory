@@ -9,7 +9,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { screenshotResponse, type ScreenshotRouteDeps } from "./screenshot-route";
 
 const repo = RepoFullName.parse("acme/web");
-const OWNER = principalOf({ id: "owner1", githubLogin: "octocat" }, "owner");
+const OWNER = principalOf({ id: "owner1", email: "octocat@example.test" }, "owner");
 const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 
 describeDb("the screenshot route", () => {

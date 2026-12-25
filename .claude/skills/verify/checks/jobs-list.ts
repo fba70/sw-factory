@@ -1,12 +1,14 @@
-import { $ } from "bun";
-import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { rebuildCheck, rows } from "../scripts/db";
 import { openDashboard } from "../scripts/drive";
+import { needsPipeline } from "../scripts/run";
+
+needsPipeline("jobs-list");
 
 const TURN_BUDGET_MS = 600_000;
 const stamp = new Date().toISOString();
 const first = `verify jobs-list first ${stamp}`;
 const second = `verify jobs-list second ${stamp}`;
-const db = join(import.meta.dir, "../scripts/db.sh");
 
 function assert(ok: unknown, message: string): asserts ok {
   if (!ok) throw new Error(message);
@@ -25,7 +27,7 @@ try {
   const firstJob = await file(first);
   await page.getByRole("list", { name: "Activity log" }).getByText(/Turn 1 ended/).waitFor({ timeout: TURN_BUDGET_MS });
   const secondJob = await file(second);
-  for (let i = 0; i < TURN_BUDGET_MS / 1_000 && (await $`${db} rows ${`select stage from jobs where id = '${secondJob}'`}`.text()).trim() !== "waiting"; i++) await Bun.sleep(1_000);
+  for (let i = 0; i < TURN_BUDGET_MS / 1_000 && (await rows(`select stage from jobs where id = '${secondJob}'`)) !== "waiting"; i++) await sleep(1_000);
   note({ step: "filed", firstJob, secondJob });
 
   await page.getByRole("complementary", { name: "Sidebar" }).getByRole("link", { name: "Jobs" }).click();
@@ -39,7 +41,7 @@ try {
   note({ step: "list", titles, firstRow });
   assert(firstRow.includes("Claude Code · Default"), `the row names the agent and model: ${firstRow}`);
   assert(firstRow.includes("Question"), `the row's pill says what the job waits on: ${firstRow}`);
-  const waitingCount = Number((await $`${db} rows ${"select count(*) from jobs j where j.archived_at is null and (j.stage = 'waiting' or (j.stage in ('queued','triage','investigating','implementing','verifying','pr') and j.stop_requested_at is null and j.driver is null and (select t.outcome from turns t where t.job = j.id and t.attempt = j.attempt order by t.n desc limit 1) = 'interrupted'))"}`.text()).trim());
+  const waitingCount = Number((await rows("select count(*) from jobs j where j.archived_at is null and (j.stage = 'waiting' or (j.stage in ('queued','triage','investigating','implementing','verifying','pr') and j.stop_requested_at is null and j.driver is null and (select t.outcome from turns t where t.job = j.id and t.attempt = j.attempt order by t.n desc limit 1) = 'interrupted'))")));
   const waitingHeader = (await list.locator("section[data-group=waiting] button[aria-expanded]").innerText()).replace(/\s+/g, " ");
   note({ step: "group total", waitingHeader, waitingCount });
   assert(waitingHeader.endsWith(` ${waitingCount}`), `the Needs you header counts every waiting or interrupted job: ${waitingHeader} vs ${waitingCount}`);
@@ -97,7 +99,7 @@ try {
   await panel.getByRole("list", { name: "Activity log" }).waitFor();
   assert((await page.locator(`li[data-job="${firstJob}"][data-selected]`).count()) === 1, "the opened row is the selected one");
   const header = (await panel.locator("header").first().innerText()).replace(/\s+/g, " ");
-  const repo = (await $`${db} rows ${`select repo from jobs where id = '${firstJob}'`}`.text()).trim();
+  const repo = (await rows(`select repo from jobs where id = '${firstJob}'`));
   note({ step: "panel header", header });
   assert(repo !== "" && header.includes(repo), `the panel names the repository ${repo}: ${header}`);
   assert(/\$\d+\.\d+/.test(header) && /(~\$\d+\.\d+|<\$0\.01)/.test(header), `the panel shows the model spend and the compute estimate: ${header}`);
@@ -106,13 +108,13 @@ try {
   await page.waitForURL((url) => decodeURIComponent(url.pathname) === `/jobs/${firstJob}`);
   note({ step: "Full screen opens the job page", url: page.url() });
 
-  const [stored, claimed] = (await $`${db} rows ${`select (extract(epoch from j.claimed_at) * 1000000)::bigint, (extract(epoch from date_trunc('milliseconds', e.created_at)) * 1000000)::bigint from jobs j join events e on e.stream = 'job:' || j.id and e.type = 'job.claimed' where j.id = '${firstJob}'`}`.text()).trim().split("|");
+  const [stored, claimed] = (await rows(`select (extract(epoch from j.claimed_at) * 1000000)::bigint, (extract(epoch from date_trunc('milliseconds', e.created_at)) * 1000000)::bigint from jobs j join events e on e.stream = 'job:' || j.id and e.type = 'job.claimed' where j.id = '${firstJob}'`)).split("|");
   note({ step: "claimed_at", stored, claimed });
   assert(stored !== undefined && stored === claimed, `jobs.claimed_at is the job.claimed time: ${stored} vs ${claimed}`);
 
-  const rebuild = await $`${db} rebuild-check`.nothrow();
+  const rebuild = rebuildCheck();
   note({ step: "rebuild-check", exitCode: rebuild.exitCode });
-  assert(rebuild.exitCode === 0, `projections equal a replay:\n${rebuild.stdout}`);
+  assert(rebuild.exitCode === 0, `projections equal a replay:\n${rebuild.output}`);
   console.log(JSON.stringify({ ok: true, firstJob, secondJob, evidence: dashboard.evidence }));
 } finally {
   await dashboard.close();

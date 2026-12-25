@@ -1,6 +1,6 @@
 ---
 name: verify
-description: Start a disposable local Software Factory (Postgres in Docker, the local Render Workflows server with a fake sandbox and a recorded agent, and the Next.js dashboard), sign in as the owner, drive the dashboard in Playwright, and prove behavior from the page and the event log. Use after changing the dashboard, a server action, live feeds, auth, the turn pipeline, or projections, and before calling such a change done.
+description: Start a disposable Software Factory (its own Neon database, a fake mail service and the built Next.js dashboard), sign in as the owner, drive the dashboard in Playwright, and prove behavior from the page and the event log. Use after changing the dashboard, a server action, live feeds, auth, or projections, and before calling such a change done.
 ---
 
 # Verify Software Factory
@@ -10,111 +10,103 @@ This skill proves a change in the running app, the way the owner uses it. Unit t
 Run the cheap proof first, from the repo root:
 
 ```sh
-bun run typecheck && bun run lint && bun test
+pnpm run typecheck && pnpm run lint && pnpm test
 ```
 
 Then drive the app. Every path below is relative to the repo root.
 
-## What runs locally
+**The pipeline does not run here yet.** It moves to Vercel Workflows in step 4 of [the plan](../../../docs/analysis/render-to-vercel-neon.md). Until then a run has the dashboard only: a job can be filed and stays `queued`. A check that needs a turn exits 2 at once and says so. Report such a path as not verified.
 
-`up.sh` starts three things.
+## What runs
 
-- Postgres 17 in a throwaway Docker container named `factory-verify-<run-id>`, labeled with this checkout's path. Before it starts one, `up.sh` removes the containers that earlier runs of this checkout left behind, and those of checkouts that no longer exist.
-- `render workflows dev` running `apps/workflows/src/dev/local.ts`. It registers the real `runTurn`, `reviveTurn`, `revivePr`, `openPr`, `advanceJob`, `runCommand`, `syncRepo`, `runChecks`, `connectLinear` and `buildWarmSnapshot`, which refuses locally because `LocalSandboxApi` takes no snapshots and the workspace is scratch. It also registers the ops tasks `smokeTurn`, `jobState`, `smokeAnswer`, `smokeControl`, `smokeTakeover` and `smokeCommand`, so the acceptance kit in `apps/workflows/scripts/acceptance/` can run with `--local`. Its `runTurn` takes the same retry policy as on Render and honors a `crashAt` from `smokeTurn`, so a self-kill crash cell recovers locally. Sandboxes are `LocalSandboxApi` directories under `.verify/current/sandbox/`, shared by every task run. The agent is `FAKE_ACP_AGENT`, which replays `packages/testing/fixtures/acp/claude-0.110.1-turn.acp.jsonl`. No model is called and nothing costs money.
+`up.ts` starts:
+
+- A database of its own, `sf_verify_<epoch seconds>_<id>`, on the Neon server that the tests use (`TEST_DATABASE_URL`, or `DATABASE_URL_UNPOOLED` from `.env.local`). It drops `sf_verify_` databases older than 12 hours and touches no other.
+- `scripts/fake-mail.ts`, which plays Nylas on a loopback port and writes each mail to `.verify/current/mails.jsonl`. No mail leaves the machine.
 - `next start` for `apps/web`, built from the current tree.
 
-The local factory differs from Render in these ways:
+The run differs from the deployed factory in these ways:
 
-- `render workflows dev` ignores a task start's idempotency key, so every duplicate kick that Render would drop runs as its own process with its own database pool. With about 50 jobs this reaches the default 100 Postgres connections, so `up.sh` starts Postgres with `max_connections=400`. A job also shows more task runs in `workflows.log` than it would on Render.
-- Every turn replays the same recording, whatever the task, answer or steer says. Prove the pipeline, not the agent's work.
-- The workspace is a scratch repo with no GitHub remote. `openPr` settles each PR request as `failed: scratch_workspace`, and the reactor turns that into a question. A job therefore ends turn 1 at `waiting`, with a `Question` item in the Inbox.
-- `Retry job` on a job whose PR request already settled leaves it `failed`, waiting on `pr`, because the local `advanceJob` has no GitHub reader (`prReader` returns null in `apps/workflows/src/dev/local.ts`). On Render that wait is one GitHub read. Retry is testable locally only on a job stopped before its PR request.
-- Answering that question starts a follow-up turn that resumes the same session (`Resumed session …`).
-- A steer reaches the driver (`control.delivered` and `control.received`), but the recording does not apply it. An interrupt ends the turn `interrupted` after the driver's 30 s cancel grace.
-- PRs, CI, merges and reverts never happen, because there is no GitHub. The dashboard's own GitHub calls, and `syncRepo`'s, go to `FACTORY_LOCAL_GITHUB_API_URL`, a loopback port where `scripts/fake-github.ts` serves `FakeGitHub` while a check runs. No other workflow task uses it. `reconcile`, `connectLogin` and `configureWebhook` are not registered, and the workflow log shows `Task Not found: local/<task>` if the dashboard starts one.
-- Slack and Linear are never called. Account linking on `/settings/account` goes to `FACTORY_LOCAL_IDENTITY_URL`, a loopback port where `scripts/fake-identity.ts` serves `FakeIdentityProvider` while a check runs. `connectLinear` on the local workflow server calls `FACTORY_LOCAL_LINEAR_API_URL`, where `scripts/fake-linear.ts` serves `FakeLinear` while a check runs. The account-links check seeds the `source_connections` row. `slack.ts` saves it through `/setup/slack` and runs `connectSlack` in-process against `FakeSlack`, because `connectSlack` is not registered locally.
-- A repository recipe's setup runs on this machine, as you, in the job's scratch checkout. The local workspace has no agent user, so there is no `runuser`, and the sandbox allows all egress. Give a check's recipe only commands that are harmless here, and no `system` packages or `runtimes`.
-- The Diff and Files tabs read the local sandbox directories through the same Lens script, run with `bash` on this machine. The recorded agent edits nothing, so a check writes the edits it wants to see into `$FACTORY_LOCAL_SANDBOX_ROOT/workspace/<job key>/`.
+- Nothing listens on the workflow port, so each start fails at once with `fetch failed` in `logs/web.log`. The job stays `queued`.
+- GitHub is `FakeGitHub`, served by `scripts/fake-github.ts` while a check runs. PRs, CI and merges never happen. A person's GitHub connection is faked in the check's process.
+- Slack and Linear are never called. `scripts/fake-identity.ts` and `scripts/fake-linear.ts` serve fakes while a check runs, and `slack.ts` runs `connectSlack` in its own process against `FakeSlack`.
 
-Verify GitHub, the Lens on a real sandbox, and real agents on Render (see Production checks).
+Prove the rest on the deployed factory (see Production checks).
 
 ## Launch
 
 ```sh
-.claude/skills/verify/scripts/up.sh
+node --import tsx .claude/skills/verify/scripts/up.ts
 ```
 
-On macOS it starts the dashboard and the workflow server as `launchd` jobs (`dev.factory-verify.<run-id>.<name>`), not as children of the calling shell, because an agent host such as T3 Code kills every process its session started, `setsid` ones included. `down.sh` removes the jobs. It refuses to start while another run in this checkout is alive, because runs share `apps/web/.next`. Use a separate git worktree for a parallel run. It picks free ports, builds the driver bundle and the dashboard (about 20 s), applies migrations, and signs in. It is ready when it prints `verify: up`. On failure it names the log to read under `.verify/current/logs/`.
+It takes about 20 s and is ready when it prints `verify: up`. On failure it names the log to read, and cleans up. One run per checkout, because runs share `apps/web/.next`; use a separate git worktree for a second one. `VERIFY_SKIP_WEB_BUILD=1` reuses the last `next build`: use it only when nothing the dashboard imports changed. If Playwright has no browser, run `pnpm exec playwright install chromium` once.
 
-Options, as environment variables:
-
-- `VERIFY_SKIP_WEB_BUILD=1` reuses the last `next build`. Use it only when nothing under `apps/web` or a package it imports changed.
-- `FACTORY_LOCAL_AGENT_DELAY_MS` sets the replay delay per recorded frame (default 400). Raise it to keep a turn running long enough to act mid-turn.
-- `FACTORY_LOCAL_FIXTURE` replays another recorded session from `packages/testing/fixtures/acp/`.
-
-The run's settings live in `.verify/current/env`: `VERIFY_BASE_URL`, `DATABASE_URL`, the ports and the git commit it was built from.
+**Never print `.verify/current/env`, or a value from it.** It holds the database address with its password. Scripts read it with `runEnv()`.
 
 ## Doctor
 
 ```sh
-.claude/skills/verify/scripts/doctor.sh
+node --import tsx .claude/skills/verify/scripts/doctor.ts
 ```
 
-Read-only. Run it first whenever anything looks wrong. It checks that the container, both processes and the ports belong to this run, that `/api/health` reports the database ok, that the owner is bound to `octocat`, and it lists the registered tasks. A `WARN` line means the build is older than the working tree. Restart with `down.sh` and `up.sh` before you trust a result.
+Read-only. Run it first whenever anything looks wrong. A `WARN` line means the build is older than the working tree: run `down.ts` and `up.ts` before you trust a result.
 
 ## Drive
 
-Sign-in is already done. `up.sh` signs in as the GitHub user `octocat` (`FACTORY_OWNER_GITHUB_LOGIN`) through Better Auth with GitHub's responses faked in-process (`apps/web/src/test-sign-in.ts`). The session is a real row in the run's database, and `.verify/current/owner.json` holds the cookie as Playwright storage state. `sign-in.ts <file> hubot`, run with `.verify/current/env` loaded, tries a second GitHub user and exits 1 with `not_invited`; `sign-in.ts <file> hubot <token>` signs hubot in through an invite link, and `openDashboard(check, { as: "hubot" })` then drives as hubot. After `Sign out`, run `sign-in.ts .verify/current/owner.json` the same way to sign the owner back in.
+Sign-in is already done. The owner is `octocat@example.com`, and `.verify/current/owner.json` holds the session as Playwright storage state. The member that checks invite is `hubot@example.com`: `joinHubot(owner)` in `scripts/people.ts` invites hubot and signs hubot in, and `openDashboard(check, { as: "hubot" })` then drives as hubot. After `Sign out`, run `node --import tsx .claude/skills/verify/scripts/people.ts owner` to sign the owner in again.
 
-Ready-made checks. Each exits 0 only when every assertion held, and prints its evidence folder. Apart from `setup.ts`, which needs a fresh run, and `webhook-setup.ts`, which needs a run no GitHub delivery has reached yet, they run in any order on one factory: a check that touches shared state (hubot's seat, the workspace settings, the Slack and Linear connections, linked accounts, the owner's passkeys) clears it before it starts and again when it ends, with `scripts/fresh-state.ts`.
-
-```sh
-bun .claude/skills/verify/checks/new-job.ts    # composer → job page → live timeline → reload → turn ends → Home's Inbox link counts it → Inbox lists it; no repeated stream versions
-bun .claude/skills/verify/checks/working-loader.ts  # needs FACTORY_LOCAL_AGENT_DELAY_MS=3000: the working header under the timeline ticks its clock on screen, holds still while the panel is hidden, and empties its persistent status region once a stop is pending
-bun .claude/skills/verify/checks/auth-gate.ts  # signed out: pages redirect to /sign-in, streams and Lens answer 401, /api/health and the app icons are public
-bun .claude/skills/verify/checks/review.ts     # turn running → files in the workspace → Diff tab tree → Viewed folds → two line comments survive a reload → J to the last file keeps it active → Review → Request changes stores one control.requested with the composed text → delivered
-bun .claude/skills/verify/checks/takeover.ts   # question → take over → command → hand back → answer resumes the session → interrupt → stop → activity
-bun .claude/skills/verify/checks/repositories.ts  # fake GitHub → add → disable → enable, one repo fact each → removal webhook disables, no fact → enable refused → /activity names the owner
-bun .claude/skills/verify/checks/onboarding.ts    # fake GitHub with no recipe → add → onboarding job writing → Refresh files no second job → Stop → failed → job page Retry job → attempt 2 → writing
-bun .claude/skills/verify/checks/recipe.ts        # fake GitHub with a recipe → add → recipe ok → broken edit → Refresh recipe → invalid, last good kept → push webhook → new recipe
-bun .claude/skills/verify/checks/recipe-setup.ts  # recipe repos → job runs setup before turn 1 (marker in the sandbox) → failing setup fails the job with step and log → Inbox → rebuild-check
-bun .claude/skills/verify/checks/recipe-checks.ts # recipe with checks + secret → turn ends → runChecks at the scratch head gets no secret, the failed check names it → Also available to recipe checks → second job's checks get it → Recipe checks panel, timeline row and board line, the printed value [redacted] → chk sandbox gone → rebuild-check
-bun .claude/skills/verify/checks/secrets.ts       # save a secret on /repos (Set, never the value) → setup gets it → printed value is [redacted] → missing required secret fails setup → no table holds the value → recipe checks start off, turning them on warns first → delete → save, checks and delete facts name the secret, no event holds the value, /activity rows
-bun .claude/skills/verify/checks/warm-snapshot.ts # recipe read records warm_files → none → seeded ready, building, failed, stale-base rows → Rebuild starts buildWarmSnapshot, which refuses locally
-bun .claude/skills/verify/checks/setup.ts      # fresh run only: each setup step turns done from its row, the key backup button or the owner's first job; sidebar setup row goes away
-bun .claude/skills/verify/checks/webhook-setup.ts  # no GitHub delivery yet: fake GitHub → /setup/github-app Webhook card waits calmly, no Tick Active step → Reset webhook asks first → signed push → working
-bun .claude/skills/verify/checks/sign-in-helper.ts # signed out: no OAuth URL helper while the owner is bound → binding removed → Homepage and callback URLs with copy buttons → binding put back
-bun .claude/skills/verify/checks/linear-setup.ts  # fake Linear → optional setup step → refused key fails with the reason → an outage ends in failed with the reason → Check again connects: one webhook, labels, default repo, key sealed → signed delivery 200, forged 401 → a refused new key waits as the candidate while the working key stays → step done
-bun .claude/skills/verify/checks/members.ts    # owner invites hubot → hubot joins through the link → member rights and 404s → remove hands back and refuses → revoke → activity
-bun .claude/skills/verify/checks/settings.ts   # save model and cap → row and one settings.changed → no-op and refused saves write nothing → New job preset → activity → member 404 → defaults put back
-bun .claude/skills/verify/checks/repo-policy.ts  # add a repo → save autonomy, cap and default harness → row and one repo.policy_changed → no-op save → Require Bugbot review → a stale tab is refused, Reload keeps its edits over the current policy and saves → row and require_bugbot fact → New job preset → activity → member 404 and refused action → defaults put back, repo disabled
-bun .claude/skills/verify/checks/account-links.ts # fake Slack and Linear → Connect on /account → linked → replay refused → wrong workspace → member links → signed-out start returns after sign-in
-bun .claude/skills/verify/checks/passkey.ts    # virtual authenticator → add passkey on /account → sign out → passkey sign-in as octocat → remove → passkey refused
-bun .claude/skills/verify/checks/spend.ts         # turn ends → end row shows its price → header and board card show model spend and ~$ compute, labeled Estimate → turn row keeps tokens → board and page agree → rebuild-check
-bun .claude/skills/verify/checks/spend-page.ts    # turn ends → /spend totals count the stored turns → By harness, model and repository → empty custom range → This month → rebuild-check
-bun .claude/skills/verify/checks/jobs-list.ts     # two jobs → /jobs newest first with spend → Stage and Source filters → custom range → row opens the job → claimed_at equals job.claimed → rebuild-check
-bun .claude/skills/verify/checks/retention.ts     # job stopped → retention task archives it → /jobs Archived, not Failed → prune → not listed, summary page keeps spend → /spend and spendSummary unchanged → rebuild-check
-bun .claude/skills/verify/checks/health.ts     # no readings → errors and owner fix links → delivery and stale, full readings → fresh readings → hubot sees the same, no fix links, no hook
-bun .claude/skills/verify/checks/slack.ts      # /setup/slack: manifest → save credentials → connectSlack with the fake Slack → connected, checklist done → destination → signed /factory: composer, link prompt, 401 → /health lists the Slack deliveries
-bun .claude/skills/verify/checks/palette.ts       # needs a job: cmd+k → recent jobs first → type a title → Enter opens the job → ? sheet → New job focuses the task box → ? in a field stays text, cmd+k still opens → theme action → 390 px
-```
-
-A check waits on visible rows, so its run time follows `FACTORY_LOCAL_AGENT_DELAY_MS`. At the default 400 ms a turn takes about 30 s.
-
-## Seed
-
-To fill a fresh run with varied state for design work, run:
+Ready-made checks, in `checks/`. Each exits 0 only when every assertion held, and prints its evidence folder. Run one with:
 
 ```sh
-.claude/skills/verify/scripts/seed.sh
+node --import tsx .claude/skills/verify/checks/sign-in.ts
 ```
 
-It runs `repositories`, `new-job`, `jobs-list`, `takeover` and `spend-page` in that order, in about 2.5 minutes. The board then holds four `waiting` jobs with a question each, one `failed` job, and a disabled repository. Every turn has compute spend. Model spend stays $0.00, because local turns record `cost_usd` 0. A check that fails is skipped, its output goes to `.verify/current/logs/seed-<check>.log`, and the summary names it. Set `SEED_CHECKS="new-job takeover"` to run a different list.
+Run `setup` first, on a fresh run, then `webhook-setup`, which needs a run that no GitHub delivery has reached. The rest run in any order, one at a time: each clears the shared state it touches (hubot's seat, the settings, the Slack and Linear connections) with `scripts/fresh-state.ts`.
+
+These work now:
+
+| Check | Proves |
+|---|---|
+| `setup` | fresh run only: each step turns done from its row, the key backup button, a GitHub connection or the first job; the sidebar row goes away |
+| `webhook-setup` | no GitHub delivery yet: fake GitHub → /setup/github-app Webhook card waits calmly, no Tick Active step → Reset webhook asks first → signed push → working |
+| `sign-in` | signed out → mailed code → wrong, right and used code → no access: same page, no mail → "I have a code" → dark, 390 px → hubot invited, in, removed |
+| `auth-gate` | signed out: pages redirect to /sign-in, streams and Lens answer 401, /api/health and the app icons are public |
+| `sign-in-helper` | /settings/account: OAuth app addresses with copy buttons → Connect GitHub asks for the identity only → connected → Disconnect |
+| `members` | invite, invite again, revoke → hubot joins → owner pages 404 → remove signs hubot out → activity → rebuild-check |
+| `account-links` | fake Slack and Linear → Connect on /settings/account → linked → replay refused → wrong workspace → member links → signed-out start returns after sign-in |
+| `settings` | save model and cap → row and one settings.changed → no-op and refused saves write nothing → New job preset → activity → member 404 → defaults put back |
+| `repositories` | fake GitHub → add → disable → enable, one repo fact each → removal webhook disables, no fact → enable refused → /activity names the owner |
+| `repo-policy` | add a repo → save autonomy, cap and default harness → row and one repo.policy_changed → no-op save → Require Bugbot review → a stale tab is refused, Reload keeps its edits over the current policy and saves → row and require_bugbot fact → New job preset → activity → member 404 and refused action → defaults put back, repo disabled |
+| `slack` | /setup/slack: manifest → save credentials → connectSlack with the fake Slack → connected, checklist done → destination → signed /factory: composer, link prompt, 401 → /health lists the Slack deliveries |
+| `health` | no readings → errors and owner fix links → delivery and stale, full readings → fresh readings → hubot sees the same, no fix links, no hook |
+| `palette` | needs a job: cmd+k → recent jobs first → type a title → Enter opens the job → ? sheet → New job focuses the task box → ? in a field stays text, cmd+k still opens → theme action → 390 px |
+
+These wait for step 4. They are ported to Node but have not run since:
+
+| Check | Proves |
+|---|---|
+| `new-job` | composer → job page → live timeline → reload → turn ends → Home's Inbox link counts it → Inbox lists it; no repeated stream versions |
+| `working-loader` | needs FACTORY_LOCAL_AGENT_DELAY_MS=3000: the working header under the timeline ticks its clock on screen, holds still while the panel is hidden, and empties its persistent status region once a stop is pending |
+| `review` | turn running → files in the workspace → Diff tab tree → Viewed folds → two line comments survive a reload → J to the last file keeps it active → Review → Request changes stores one control.requested with the composed text → delivered |
+| `takeover` | question → take over → command → hand back → answer resumes the session → interrupt → stop → activity |
+| `onboarding` | fake GitHub with no recipe → add → onboarding job writing → Refresh files no second job → Stop → failed → job page Retry job → attempt 2 → writing |
+| `recipe` | fake GitHub with a recipe → add → recipe ok → broken edit → Refresh recipe → invalid, last good kept → push webhook → new recipe |
+| `recipe-setup` | recipe repos → job runs setup before turn 1 (marker in the sandbox) → failing setup fails the job with step and log → Inbox → rebuild-check |
+| `recipe-checks` | recipe with checks + secret → turn ends → runChecks at the scratch head gets no secret, the failed check names it → Also available to recipe checks → second job's checks get it → Recipe checks panel, timeline row and board line, the printed value [redacted] → chk sandbox gone → rebuild-check |
+| `secrets` | save a secret on /repos (Set, never the value) → setup gets it → printed value is [redacted] → missing required secret fails setup → no table holds the value → recipe checks start off, turning them on warns first → delete → save, checks and delete facts name the secret, no event holds the value, /activity rows |
+| `warm-snapshot` | recipe read records warm_files → none → seeded ready, building, failed, stale-base rows → Rebuild starts buildWarmSnapshot, which refuses locally |
+| `spend` | turn ends → end row shows its price → header and board card show model spend and ~$ compute, labeled Estimate → turn row keeps tokens → board and page agree → rebuild-check |
+| `spend-page` | turn ends → /spend totals count the stored turns → By harness, model and repository → empty custom range → This month → rebuild-check |
+| `jobs-list` | two jobs → /jobs newest first with spend → Stage and Source filters → custom range → row opens the job → claimed_at equals job.claimed → rebuild-check |
+| `retention` | job stopped → retention task archives it → /jobs Archived, not Failed → prune → not listed, summary page keeps spend → /spend and spendSummary unchanged → rebuild-check |
+| `linear-setup` | fake Linear → optional setup step → refused key fails with the reason → an outage ends in failed with the reason → Check again connects: one webhook, labels, default repo, key sealed → signed delivery 200, forged 401 → a refused new key waits as the candidate while the working key stays → step done |
+
+`scripts/seed.ts`, which fills a run with varied jobs for design work, and `scripts/demo-seed.ts` wait too. `members` runs without the pipeline and names the part it left out. Step 4 has to start the pipeline in `up.ts` and set `VERIFY_PIPELINE=on` there.
 
 Snapshot any page:
 
 ```sh
-bun .claude/skills/verify/scripts/drive.ts /inbox inbox
+node --import tsx .claude/skills/verify/scripts/drive.ts /inbox inbox
 ```
 
 For a new check, write a script under `.verify/current/` and import the helper by absolute path:
@@ -131,22 +123,20 @@ await close();                                                          // write
 
 Find elements by role and accessible name, as the feature files list them. Run `drive.ts` on the page to see the current ARIA tree before you guess a name. Job ids contain a colon, so build job URLs with `encodeURIComponent`.
 
-Read the database through `db.sh`, which uses read-only transactions:
+Read the database through `db.ts`, which uses read-only transactions:
 
 ```sh
-.claude/skills/verify/scripts/db.sh jobs
-.claude/skills/verify/scripts/db.sh job <job-id>        # the projection row and every event in commit order
-.claude/skills/verify/scripts/db.sh cursors <job-id>    # must print nothing
-.claude/skills/verify/scripts/db.sh rebuild-check       # projections equal a replay of the log
-.claude/skills/verify/scripts/db.sh sql "select …"        # a table, for reading
-.claude/skills/verify/scripts/db.sh rows "select …"       # bare rows, for scripts
+node --import tsx .claude/skills/verify/scripts/db.ts jobs
+node --import tsx .claude/skills/verify/scripts/db.ts job <job-id>        # the projection row and every event in commit order
+node --import tsx .claude/skills/verify/scripts/db.ts cursors <job-id>    # must print nothing
+node --import tsx .claude/skills/verify/scripts/db.ts rebuild-check       # projections equal a replay of the log
+node --import tsx .claude/skills/verify/scripts/db.ts sql "select …"        # a table, for reading
+node --import tsx .claude/skills/verify/scripts/db.ts rows "select …"       # bare rows, for scripts
 ```
-
-Start a local task directly with `render workflows start <task> --local --port "$VERIFY_WORKFLOWS_PORT" --input='[…]' --confirm`. Read task runs in `.verify/current/logs/workflows.log`.
 
 ## Evidence
 
-Every check invocation writes to its own folder, `.verify/runs/<run-id>/evidence/<check>/<HHMMSS>/`: screenshots, ARIA snapshots, `proof.jsonl`, `browser.log` (console, page errors, failed requests, HTTP 4xx and 5xx) and a Playwright `trace.zip` (`bunx playwright show-trace <file>`). Server logs are in `.verify/runs/<run-id>/logs/`. Report the evidence folder with the result.
+Every check invocation writes to its own folder, `.verify/runs/<run-id>/evidence/<check>/<HHMMSS>/`: screenshots, ARIA snapshots, `proof.jsonl`, `browser.log` (console, page errors, failed requests, HTTP 4xx and 5xx) and a Playwright `trace.zip` (`pnpm exec playwright show-trace <file>`). Server logs are in `.verify/runs/<run-id>/logs/`. Report the evidence folder with the result.
 
 A proof meets these standards:
 
@@ -159,20 +149,20 @@ A proof meets these standards:
 ## Cleanup
 
 ```sh
-.claude/skills/verify/scripts/down.sh
+node --import tsx .claude/skills/verify/scripts/down.ts
 ```
 
-It stops the two process groups that `up.sh` started (by their stored ids, never by name), stops the detached drivers and agents whose command line names this run's sandbox directory, removes that directory and the run's Postgres container, deletes the session file, and keeps `.verify/runs/<run-id>/` with its evidence and logs. Run it after every run, failed ones too. `.verify/` is gitignored. Delete old runs by hand.
+It stops the two servers that `up.ts` started, by their stored process ids, drops the run's database, and deletes the settings and session files. It keeps `.verify/runs/<run-id>/` with the evidence, mails and logs. Run it after every run, failed ones too. `.verify/` is gitignored. Delete old runs by hand.
 
 ## Production checks
 
-Run these only when the user asks. They use the deployed Render services, real sandboxes, the real demo repo `ski043/marshal-factory-demo` and model spend. Never point `up.sh` or `db.sh` at a production `DATABASE_URL`.
+Run these only when the user asks. They use the deployed Render services, real sandboxes, the real demo repo `ski043/marshal-factory-demo` and model spend. Never point this skill's scripts at a production `DATABASE_URL`.
 
 - Workflow ops tasks in `apps/workflows/src/index.ts`. Each has a zod input schema next to its function in `apps/workflows/src/ops/`. Start one with `render workflows start <workflow-slug>/<task> --input='[{…}]' --confirm -o json`. Find the slug with `render workflows list -o json`.
   - `smokeTurn` claims a dashboard job and dispatches its first turn. Its `crashAt` option kills the run at a named crash point (`apps/workflows/src/turn/crash.ts`). `auditTurn` compares that turn's sandbox log with its stored stream.
   - `jobState` reads a job's projection and offers. `smokeAnswer`, `smokeControl`, `smokeFollowUp`, `smokeRetry`, `smokeInbox`, `smokeTakeover` and `smokeCommand` act on a job as an operator.
-- `apps/web/scripts/*-check.ts` (`activity`, `command`, `inbox`, `lens`, `retry`, `takeover`) run with `bun` against the production database. They need the variables that `apps/web/src/services.ts` reads, and print JSON lines.
-- The signed-in dashboard on Render is the owner's own check. Do not automate a GitHub sign-in.
+- `apps/web/scripts/*-check.ts` (`activity`, `command`, `inbox`, `lens`, `retry`, `takeover`) run with `node --import tsx` against the production database. They need the variables that `apps/web/src/services.ts` reads, and print JSON lines.
+- The signed-in dashboard on Render is the owner's own check. Do not automate a sign-in there.
 
 The step-by-step live checks recorded so far are in `docs/turn-contract.md` and `docs/archive/`.
 

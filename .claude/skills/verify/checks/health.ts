@@ -1,30 +1,21 @@
 import { createDatabase, recordHeartbeat, schema } from "@factory/db";
-import { webhookUrl } from "@factory/github";
 import { webhookRequest } from "@factory/testing";
-import { $ } from "bun";
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { webhookUrl } from "../../../../packages/github/src";
+import { rows } from "../scripts/db";
 import { type Dashboard, openDashboard } from "../scripts/drive";
-import { freshSeat } from "../scripts/fresh-state";
 import { serveFakeGitHub } from "../scripts/fake-github";
+import { freshSeat } from "../scripts/fresh-state";
+import { joinHubot, MEMBER_EMAIL } from "../scripts/people";
+import { runEnv } from "../scripts/run";
 
-const REPO_ROOT = join(import.meta.dir, "../../../..");
-const RUN_DIR = realpathSync(process.env.VERIFY_RUN_DIR ?? join(REPO_ROOT, ".verify/current"));
-const env = Object.fromEntries([...readFileSync(join(RUN_DIR, "env"), "utf8").matchAll(/^([A-Z_]+)=(.*)$/gm)].map((m) => [m[1]!, m[2]!]));
-const signInScript = join(import.meta.dir, "../scripts/sign-in.ts");
-const db = join(import.meta.dir, "../scripts/db.sh");
-const rows = async (query: string) => (await $`${db} rows ${query}`.text()).trim();
-
-async function signIn(who: string, out: string, invite: string | null): Promise<{ ok: boolean; output: string }> {
-  const args = invite === null ? [out, who] : [out, who, invite];
-  const result = await $`env -i HOME=${process.env.HOME ?? ""} PATH=${process.env.PATH ?? ""} sh -c ${'set -a; . "$0"; set +a; exec bun --no-env-file "$@"'} ${join(RUN_DIR, "env")} ${signInScript} ${args}`.nothrow().quiet();
-  return { ok: result.exitCode === 0, output: `${result.stdout.toString()}${result.stderr.toString()}`.trim() };
-}
+const env = runEnv();
 
 const database = createDatabase(env.DATABASE_URL ?? "", 1);
 const served = await serveFakeGitHub({});
-await freshSeat("hubot");
+await freshSeat(MEMBER_EMAIL);
 const owner = await openDashboard("health");
 const failures: string[] = [];
 const expect = (ok: boolean, what: string, fact: Record<string, unknown> = {}) => {
@@ -97,14 +88,7 @@ try {
   expect((await level(owner, "Sandboxes")) === "ok", "one of four live is ok, and the older write did not replace it", { text: await (await section(owner, "Sandboxes")).innerText() });
   expect((await level(owner, "Reconcile")) === "ok", "a fresh tick with no failed step is ok", { reasons: await reasons(owner, "Reconcile") });
 
-  const invite = await (async () => {
-    await owner.page.goto("/settings/members");
-    await owner.page.getByRole("textbox", { name: "GitHub login" }).fill("hubot");
-    await owner.page.getByRole("button", { name: "Invite", exact: true }).click();
-    return new URL(await owner.page.getByTestId("invite-link").inputValue()).pathname.split("/").at(-1) ?? "";
-  })();
-  const joined = await signIn("hubot", join(RUN_DIR, "hubot.json"), invite);
-  expect(joined.ok, "hubot joins through the invite link", { output: joined.output });
+  await joinHubot(owner);
   member = await openDashboard("health-hubot", { as: "hubot" });
   await member.page.goto("/");
   await member.page.getByRole("complementary", { name: "Sidebar" }).getByRole("link", { name: "Health" }).click();
@@ -124,7 +108,7 @@ try {
   const memberStep = await (await section(member, "Reconcile")).locator('[data-step="sweep"]').innerText();
   expect(memberStep.includes("DrizzleQueryError") && !memberStep.includes("Failed query"), "a member sees the failed step's kind but not its message", { row: memberStep });
   expect((await level(member, "Reconcile")) === "warn", "a step's first failure warns", { reasons: await reasons(member, "Reconcile") });
-  expect((await level(member, "Sandboxes")) === "warn" && (await reasons(member, "Sandboxes")).includes("not in the Render workspace"), "a missing group warns instead of reading as ok", { reasons: await reasons(member, "Sandboxes") });
+  expect((await level(member, "Sandboxes")) === "warn" && (await reasons(member, "Sandboxes")).includes("not in the sandbox workspace"), "a missing group warns instead of reading as ok", { reasons: await reasons(member, "Sandboxes") });
 
   const skippedAfter = new Date(later.getTime() + 60_000);
   const firstFailure = new Date(later.getTime() - 10 * 60_000);
@@ -153,5 +137,5 @@ try {
   await owner.close();
   await served.stop();
   await database.end();
-  await freshSeat("hubot");
+  await freshSeat(MEMBER_EMAIL);
 }

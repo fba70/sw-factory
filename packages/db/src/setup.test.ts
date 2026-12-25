@@ -9,7 +9,7 @@ import { claimJob } from "./jobs";
 import { migrate } from "./migrate";
 import { createDatabase, type Database } from "./pool";
 import { seedRepo } from "./repos";
-import { baseSnapshots, events, passkeys, repos, users } from "./schema";
+import { accounts, baseSnapshots, events, repos, users } from "./schema";
 import { sealingKeysFrom } from "./sealed";
 import { confirmKeyBackup } from "./key-backup";
 import { loadSetupFacts } from "./setup";
@@ -17,7 +17,7 @@ import { loadSetupFacts } from "./setup";
 const keys = sealingKeysFrom({ FACTORY_ENCRYPTION_KEY: randomBytes(32).toString("base64") });
 const SECRET = "setup-test";
 const REPO = RepoFullName.parse("acme/web");
-const OWNER = "owner-without-passkey";
+const OWNER = "owner-without-github";
 
 describeDb("the setup facts on Postgres", () => {
   let database: TestDatabase;
@@ -32,21 +32,20 @@ describeDb("the setup facts on Postgres", () => {
     await database?.drop();
   });
 
-  test("the passkey fact is true only for the user who holds a passkey", async () => {
+  test("the GitHub account fact is true only for the user who connected one", async () => {
     await pg.db.insert(users).values([
-      { id: "holder", name: "Octo Cat", email: "octocat@example.test", githubLogin: "octocat" },
-      { id: "bare", name: "Mona", email: "mona@example.test", githubLogin: "monalisa" },
+      { id: "holder", name: "Octo Cat", email: "octocat@example.test" },
+      { id: "bare", name: "Mona", email: "mona@example.test" },
     ]);
-    const passkeyFor = (id: string, userId: string) => ({ id, publicKey: "key", userId, credentialID: `cred-${id}`, counter: 0, deviceType: "singleDevice", backedUp: false });
-    expect((await loadSetupFacts(pg.db, keys, false, "holder")).passkey).toBe(false);
-    await pg.db.insert(passkeys).values(passkeyFor("pk-1", "holder"));
-    expect((await loadSetupFacts(pg.db, keys, false, "holder")).passkey).toBe(true);
-    expect((await loadSetupFacts(pg.db, keys, false, "bare")).passkey).toBe(false);
+    expect((await loadSetupFacts(pg.db, keys, false, "holder")).gitHubAccount).toBe(false);
+    await pg.db.insert(accounts).values({ id: "acc-1", userId: "holder", providerId: "github", accountId: "583231", login: "octocat" });
+    expect((await loadSetupFacts(pg.db, keys, false, "holder")).gitHubAccount).toBe(true);
+    expect((await loadSetupFacts(pg.db, keys, false, "bare")).gitHubAccount).toBe(false);
   });
 
   test("each fact turns true from the row the step's own page writes", async () => {
     expect(await loadSetupFacts(pg.db, keys, false, OWNER)).toEqual({
-      passkey: false,
+      gitHubAccount: false,
       keyBackedUp: false,
       gitHubApp: false,
       webhookSecret: false,
@@ -85,8 +84,8 @@ describeDb("the setup facts on Postgres", () => {
 
   test("the key backup fact turns true once the owner confirms, and a second confirmation writes nothing", async () => {
     await pg.db.insert(users).values([
-      { id: "keeper", name: "Key Keeper", email: "keeper@example.test", githubLogin: "keeper" },
-      { id: "rebound", name: "Next Owner", email: "rebound@example.test", githubLogin: "rebound" },
+      { id: "keeper", name: "Key Keeper", email: "keeper@example.test" },
+      { id: "rebound", name: "Next Owner", email: "rebound@example.test" },
     ]);
     const confirmations = () => pg.db.select({ stream: events.stream, payload: events.payload }).from(events).where(eq(events.type, "key_backup.confirmed"));
     expect((await loadSetupFacts(pg.db, keys, false, "keeper")).keyBackedUp).toBe(false);

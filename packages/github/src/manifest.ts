@@ -32,7 +32,7 @@ export const AppRegistration = z.object({
   id: z.number().int().positive(),
   slug: z.string().min(1),
   html_url: z.url(),
-  owner: z.object({ login: z.string().min(1) }),
+  owner: z.object({ id: z.number().int().positive(), login: z.string().min(1) }),
   client_id: z.string().min(1),
   client_secret: z.string().min(1),
   webhook_secret: z.string().nullable(),

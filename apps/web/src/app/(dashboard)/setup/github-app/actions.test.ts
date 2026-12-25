@@ -14,7 +14,7 @@ const started: { task: string; args: unknown[]; key: string }[] = [];
 mockModule(import.meta.resolve("../../../../principal"), ({
   requireCan: async (action: Action) => {
     if (!can(role, action)) notFound();
-    return { id: "owner1", actor: actorOf("owner1"), login: "octocat", role, sessionId: "s1" };
+    return { id: "owner1", actor: actorOf("owner1"), email: "octocat@example.test", role, sessionId: "s1" };
   },
 }));
 mockModule(import.meta.resolve("../../../../services"), ({

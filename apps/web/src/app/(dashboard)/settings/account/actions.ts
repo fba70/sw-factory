@@ -1,22 +1,29 @@
 "use server";
 
 import { ConnectedSource } from "@factory/core";
-import { unlinkIdentity } from "@factory/db";
+import { disconnectGitHubAccount, GITHUB_PROVIDER, unlinkIdentity } from "@factory/db";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { auth } from "../../../../auth";
+import { LINK_FAILED_PATH, LINKED_PATH } from "../../../../github-link";
 import { linkDeps } from "../../../../identity-links/deps";
 import { startLink } from "../../../../identity-links/link-flow";
 import { requirePrincipal } from "../../../../principal";
 import { db } from "../../../../services";
 
-export async function removePasskey(form: FormData): Promise<void> {
+/** Sends the browser to GitHub to prove the account. Better Auth's state names this user and session, so no one else can finish it. */
+export async function connectGitHub(): Promise<never> {
   await requirePrincipal();
-  const id = form.get("id");
-  if (typeof id !== "string" || !id) throw new Error("Removing a passkey needs its id.");
-  await auth().api.deletePasskey({ headers: await headers(), body: { id } });
+  const { url } = await auth().api.linkSocialAccount({ body: { provider: GITHUB_PROVIDER, callbackURL: LINKED_PATH, errorCallbackURL: LINK_FAILED_PATH }, headers: await headers() });
+  if (!url) throw new Error("Better Auth returned no GitHub authorization URL");
+  redirect(url);
+}
+
+export async function disconnectGitHub(form: FormData): Promise<void> {
+  const me = await requirePrincipal();
+  await disconnectGitHubAccount(db().db, me.id, z.string().min(1).max(100).parse(form.get("linkId")));
   revalidatePath("/settings/account");
 }
 

@@ -51,15 +51,13 @@ export function addModelSpend(a: ModelSpend, b: ModelSpend): ModelSpend {
   return { usd: a.usd === null ? b.usd : b.usd === null ? a.usd : roundUsd(a.usd + b.usd), tokens: addTokens(a.tokens, b.tokens), unpricedTokens: addTokens(a.unpricedTokens, b.unpricedTokens), unmeteredTurns: a.unmeteredTurns + b.unmeteredTurns };
 }
 
-export const SANDBOX_IDLE_TAIL_MS = 900_000;
+/** What a sandbox costs and how long it idles before it suspends, on the platform that runs it. */
+export const SANDBOX_BILLING = { cpuUsdPerActiveHour: 0.12, memoryUsdPerHour: 0.038, idleTailMs: 900_000 } as const;
+export const SANDBOX_USD_PER_HOUR = SANDBOX_BILLING.cpuUsdPerActiveHour + SANDBOX_BILLING.memoryUsdPerHour;
 
 const CLOCK_SPAN_MAX_MS = Math.max(runLifetimeMs("runTurn"), runLifetimeMs("runCommand"), runLifetimeMs("runChecks"));
 
-export const earliestClockFactFor = (periodStart: Date): Date => new Date(periodStart.getTime() - SANDBOX_IDLE_TAIL_MS - CLOCK_SPAN_MAX_MS);
-
-export const SANDBOX_CPU_USD_PER_ACTIVE_HOUR = 0.12;
-export const SANDBOX_2GB_MEMORY_USD_PER_HOUR = 0.038;
-export const SANDBOX_USD_PER_HOUR = SANDBOX_CPU_USD_PER_ACTIVE_HOUR + SANDBOX_2GB_MEMORY_USD_PER_HOUR;
+export const earliestClockFactFor = (periodStart: Date): Date => new Date(periodStart.getTime() - SANDBOX_BILLING.idleTailMs - CLOCK_SPAN_MAX_MS);
 
 export type ClockKey = `turn:${string}` | `command:${string}` | `checks:${string}` | `attached:${number}`;
 
@@ -101,7 +99,7 @@ export function awakeWindows(clock: SandboxClock): AwakeWindow[] {
   const job: AwakeWindow[] = [];
   const checks: AwakeWindow[] = [];
   for (const span of Object.values(clock.spans)) {
-    const to = released(span.to === null ? null : span.to + (span.sandbox === "job" ? SANDBOX_IDLE_TAIL_MS : 0));
+    const to = released(span.to === null ? null : span.to + (span.sandbox === "job" ? SANDBOX_BILLING.idleTailMs : 0));
     if (to !== null && to <= span.from) continue;
     (span.sandbox === "job" ? job : checks).push({ from: span.from, to });
   }

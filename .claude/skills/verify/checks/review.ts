@@ -1,11 +1,14 @@
-import { $ } from "bun";
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { jobText, repeatedVersions, rows } from "../scripts/db";
 import { openDashboard } from "../scripts/drive";
+import { needsPipeline, runEnv } from "../scripts/run";
+
+needsPipeline("review");
 
 const task = `verify review ${new Date().toISOString()}`;
-const db = join(import.meta.dir, "../scripts/db.sh");
-const rows = async (sql: string) => (await $`${db} rows ${sql}`.text()).trim();
 const check = (ok: boolean, what: string) => {
   if (!ok) throw new Error(what);
 };
@@ -16,7 +19,7 @@ async function until<T>(read: () => Promise<T | null>, what: string, ms = 60_000
     const value = await read();
     if (value !== null) return value;
     if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
-    await Bun.sleep(500);
+    await sleep(500);
   }
 }
 
@@ -35,9 +38,9 @@ try {
   await page.getByRole("list", { name: "Activity log" }).getByText("Turn 1 started").waitFor({ timeout: 300_000 });
 
   const inSandbox = await until(async () => (await rows(`select workspace_path from attempts where job = '${job}' and workspace_path is not null`)) || null, "the attempt's workspace");
-  const root = readFileSync(join(dashboard.evidence, "../../../env"), "utf8").match(/^FACTORY_LOCAL_SANDBOX_ROOT=(.+)$/m)?.[1] ?? "";
+  const root = runEnv().FACTORY_LOCAL_SANDBOX_ROOT ?? "";
   const workspace = inSandbox.replace(/^\/workspace/, join(root, "workspace"));
-  const tracked = (await $`git -C ${workspace} ls-files`.text()).split("\n").filter(Boolean);
+  const tracked = execFileSync("git", ["-C", workspace, "ls-files"], { encoding: "utf8" }).split("\n").filter(Boolean);
   writeFileSync(join(workspace, "hello.txt"), "hi\n");
   mkdirSync(join(workspace, "src"), { recursive: true });
   writeFileSync(join(workspace, "src/retry.ts"), "export const policy = {\n  attempts: 5,\n  backoffMs: 250,\n};\n");
@@ -112,8 +115,8 @@ try {
   note({ step: "request changes is one steer", ok: delivered, text });
   check((await page.getByRole("region", { name: "hello.txt" }).getByText("Say hello, not hi.").count()) === 0, "sending clears the drafts");
 
-  await Bun.write(join(dashboard.evidence, "db-job.txt"), await $`${db} job ${job}`.text());
-  check((await $`${db} cursors ${job}`.text()).trim() === "", "no stream version repeats");
+  writeFileSync(join(dashboard.evidence, "db-job.txt"), await jobText(job));
+  check(await repeatedVersions(job) === "", "no stream version repeats");
   console.log(JSON.stringify({ ok: true, job, evidence: dashboard.evidence }));
 } finally {
   await dashboard.close();

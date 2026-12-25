@@ -1,78 +1,68 @@
 import type { Role } from "./actors";
-import { decideSeatChange, type Seat } from "./seats";
+import { decideSeatChange, normalizeEmail, type Seat } from "./seats";
 
-export const OWNER_LOGIN_SETTING = "FACTORY_OWNER_GITHUB_LOGIN";
-export const OWNER_ID_SETTING = "FACTORY_OWNER_GITHUB_ID";
+export const OWNER_EMAIL_SETTING = "FACTORY_OWNER_EMAIL";
 
-export type GitHubAccount = { id: string; login: string };
+/** The user the owner's email signed in as. It moves when the operator names another owner. */
+export type OwnerBinding = { userId: string; email: string };
 
-export type OwnerBinding = { githubId: string; githubLogin: string };
-
-export type SignInRefusal =
-  | { reason: "not_invited"; githubLogin: string }
-  | { reason: "invite_invalid"; githubLogin: string }
-  | { reason: "invite_expired"; githubLogin: string }
-  | { reason: "owner_not_configured"; setting: typeof OWNER_LOGIN_SETTING }
-  | { reason: "owner_account_mismatch"; githubLogin: string; githubId: string; setting: typeof OWNER_LOGIN_SETTING };
+export type SignInRefusal = { reason: "not_invited" } | { reason: "invite_expired" } | { reason: "owner_not_configured"; setting: typeof OWNER_EMAIL_SETTING };
 
 export type SignInDecision =
   | { kind: "allow"; role: Role }
-  | { kind: "bind"; role: Role; binding: OwnerBinding }
-  | { kind: "join"; role: "member"; login: string; githubId: string; githubLogin: string; atVersion: number }
+  | { kind: "bind"; role: "owner"; binding: OwnerBinding }
+  | { kind: "join"; role: "member"; email: string; userId: string; atVersion: number }
   | { kind: "refuse"; refusal: SignInRefusal };
 
-export type SignInInput = {
-  account: GitHubAccount;
-  ownerLogin: string | undefined;
-  pinnedOwnerId: string | undefined;
-  binding: OwnerBinding | null;
-  /** The active seat holding this GitHub id, else the seat named by the account's login. */
+type Access = {
+  /** An address the person proved they can read, by typing a code sent to it. */
+  email: string;
+  ownerEmail: string | undefined;
+  /** The seat of `email`. */
   seat: Seat | null;
-  /** The hash of the invite token this sign-in carries; null on every per-request check. */
-  presentedTokenHash: string | null;
   now: Date;
 };
 
-const isOwnerAccount = (githubId: string, binding: OwnerBinding | null, pin: string | undefined) =>
-  pin === undefined ? binding === null || binding.githubId === githubId : pin === githubId;
+export type SignInInput = Access & { userId: string; binding: OwnerBinding | null };
 
-/** GitHub logins are case-insensitive, so `Octocat` and `octocat` are one login. The owner rule runs first, so an owner never enters on a seat. */
-export function decideSignIn(input: SignInInput): SignInDecision {
-  const { account, ownerLogin, pinnedOwnerId, binding } = input;
-  const owner = ownerLogin?.trim().toLowerCase();
-  const pin = pinnedOwnerId?.trim() || undefined;
-  if (!owner) return { kind: "refuse", refusal: { reason: "owner_not_configured", setting: OWNER_LOGIN_SETTING } };
-  if (account.login.toLowerCase() !== owner) return decideMember(input);
-  if (!isOwnerAccount(account.id, binding, pin)) return { kind: "refuse", refusal: { reason: "owner_account_mismatch", githubLogin: account.login, githubId: account.id, setting: OWNER_LOGIN_SETTING } };
-  if (binding?.githubId === account.id && binding.githubLogin.toLowerCase() === owner) return { kind: "allow", role: "owner" };
-  return { kind: "bind", role: "owner", binding: { githubId: account.id, githubLogin: account.login } };
-}
+const OWNER_NOT_CONFIGURED: SignInRefusal = { reason: "owner_not_configured", setting: OWNER_EMAIL_SETTING };
 
-function decideMember({ account, seat, presentedTokenHash, now }: SignInInput): SignInDecision {
-  const githubLogin = account.login;
-  const decision = decideSeatChange(seat, { kind: "join", account, tokenHash: presentedTokenHash }, now);
+const ownerOf = (setting: string | undefined): string | null => (setting === undefined ? null : normalizeEmail(setting));
+
+/** The owner rule runs first, so an owner never enters on a seat. */
+export function decideSignIn({ email, userId, ownerEmail, binding, seat, now }: SignInInput): SignInDecision {
+  const owner = ownerOf(ownerEmail);
+  if (owner === null) return { kind: "refuse", refusal: OWNER_NOT_CONFIGURED };
+  if (normalizeEmail(email) === owner) {
+    return binding?.userId === userId && binding.email === owner ? { kind: "allow", role: "owner" } : { kind: "bind", role: "owner", binding: { userId, email: owner } };
+  }
+  const decision = decideSeatChange(seat, { kind: "join", userId }, now);
   switch (decision.kind) {
     case "unchanged":
       return { kind: "allow", role: "member" };
     case "join":
-      return { kind: "join", role: "member", login: decision.login, githubId: account.id, githubLogin, atVersion: decision.atVersion };
+      return { kind: "join", role: "member", email: decision.email, userId, atVersion: decision.atVersion };
     case "refuse":
-      if (seat?.state !== "invited" && presentedTokenHash === null) return { kind: "refuse", refusal: { reason: "not_invited", githubLogin } };
-      return { kind: "refuse", refusal: { reason: decision.reason, githubLogin } };
+      return { kind: "refuse", refusal: { reason: decision.reason } };
   }
+}
+
+/** Why no code is sent to this address, or null when it may sign in. Only the log says so: the page shows every address the same message. */
+export function codeRefusal({ email, ownerEmail, seat, now }: Access): SignInRefusal | null {
+  const owner = ownerOf(ownerEmail);
+  if (owner === null) return OWNER_NOT_CONFIGURED;
+  if (normalizeEmail(email) === owner || seat?.state === "active") return null;
+  if (seat?.state !== "invited") return { reason: "not_invited" };
+  return now < seat.expiresAt ? null : { reason: "invite_expired" };
 }
 
 export function describeRefusal(refusal: SignInRefusal): string {
   switch (refusal.reason) {
     case "not_invited":
-      return `The GitHub account ${refusal.githubLogin} is not invited to this factory.`;
-    case "invite_invalid":
-      return `This invite link does not admit the GitHub account ${refusal.githubLogin}. It was revoked, replaced by a newer link, or names another login. Ask the owner for a new link.`;
+      return "This email address has no access to this factory. Ask the owner for an invite.";
     case "invite_expired":
-      return `The invite for ${refusal.githubLogin} has expired. Ask the owner for a new link.`;
+      return "This invite has expired. Invites last seven days. Ask the owner for a new one.";
     case "owner_not_configured":
-      return `No owner is configured. Set ${refusal.setting} to the owner's GitHub login.`;
-    case "owner_account_mismatch":
-      return `The GitHub account ${refusal.githubLogin} (id ${refusal.githubId}) is not the account bound as owner. If the owner renamed their GitHub account, set ${refusal.setting} to their new login. To hand the factory to this account, also set ${OWNER_ID_SETTING} to ${refusal.githubId}.`;
+      return `No owner is configured. Set ${refusal.setting} to the owner's email address.`;
   }
 }

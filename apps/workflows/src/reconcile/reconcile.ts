@@ -6,7 +6,7 @@ import {
   slackSyncKey,
   snapshotBuildState,
   type ProvisionHash,
-  SandboxGroupId,
+  type SandboxGroupId,
   type SandboxOwner,
   type StepFailure,
   stepFailure,
@@ -19,7 +19,7 @@ import {
   wakeKick,
 } from "@factory/core";
 import { abandonStaleBaseSnapshotBuilds, abandonStaleWarmSnapshotBuilds, baseSnapshotStatuses, type Db, dueWakes, kickJob, pruneTaskAttempts, readHeartbeats, recordHeartbeat, repairBoardFacts, sandboxOwners, undeletedWarmSnapshots, unreadRecipeRepos, warmTargets } from "@factory/db";
-import { BUILD_LEASE, factoryGroupIn, SANDBOX_STATUSES, type SandboxClient, type SandboxInfo, terminateBuilder } from "@factory/sandbox";
+import { BUILD_LEASE, type ConfiguredGroup, factoryGroupIn, SANDBOX_STATUSES, type SandboxClient, type SandboxInfo, terminateBuilder } from "@factory/sandbox";
 import { z } from "zod";
 import { slackPlan } from "../slack/slack-sync";
 import { deleteWarmSnapshots, ensureWarmBuild, type WarmStart } from "../warm/build-warm-snapshot";
@@ -41,7 +41,7 @@ export interface ReconcileDeps {
   tasks: TaskStarter;
   sandboxes: Pick<SandboxClient, "listAll" | "listFirstPage" | "terminate" | "deleteSnapshot" | "groups">;
   baseTarget: () => Promise<{ provisionHash: ProvisionHash; groupId: SandboxGroupId }>;
-  unparsedGroupId: string | undefined;
+  configuredGroup: ConfiguredGroup;
   clock: () => Date;
   log: (msg: string, fields?: Record<string, unknown>) => void;
 }
@@ -104,7 +104,7 @@ async function readUnreadRecipes(deps: ReconcileDeps) {
 }
 
 /**
- * Abandons stuck warm builds, deletes retired warm snapshots Render has not confirmed deleted, and starts a build for a
+ * Abandons stuck warm builds, deletes retired warm snapshots the platform has not confirmed deleted, and starts a build for a
  * repo whose current warm key has none, at most two a minute. A repo whose builds failed three times in a row waits for
  * a new key or the Rebuild button.
  */
@@ -153,8 +153,8 @@ async function sweepAndCount(deps: ReconcileDeps, at: Date): Promise<SweepReadin
 }
 
 async function countFactoryGroup(deps: ReconcileDeps, live: readonly SandboxInfo[]): Promise<SweepGroup> {
-  const wanted = deps.unparsedGroupId ? SandboxGroupId.safeParse(deps.unparsedGroupId).data : "default";
-  if (!wanted) return { state: "invalid_id" };
+  const wanted = deps.configuredGroup;
+  if (wanted === "invalid") return { state: "invalid_id" };
   let groups;
   try {
     groups = await deps.sandboxes.groups();

@@ -33,13 +33,19 @@ export type RepoFullName = z.infer<typeof RepoFullName>;
 export const AttemptNumber = z.number().int().positive().brand<"AttemptNumber">();
 export type AttemptNumber = z.infer<typeof AttemptNumber>;
 
-export const SandboxId = z.string().regex(/^sbx-[a-z0-9]+$/, "expected sbx-…").brand<"SandboxId">();
+/**
+ * An id the sandbox platform issued, opaque to the factory: each platform has its own prefixes. The alphabet keeps an id
+ * safe in a path, a URL, a shell word and a `:`-joined key, and it never reads as a command-line flag.
+ */
+const PLATFORM_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
+
+export const SandboxId = z.string().regex(PLATFORM_ID, "expected a sandbox id").brand<"SandboxId">();
 export type SandboxId = z.infer<typeof SandboxId>;
 
-export const SandboxGroupId = z.string().regex(/^sbg-[a-z0-9]+$/, "expected sbg-…").brand<"SandboxGroupId">();
+export const SandboxGroupId = z.string().regex(PLATFORM_ID, "expected a sandbox group id").brand<"SandboxGroupId">();
 export type SandboxGroupId = z.infer<typeof SandboxGroupId>;
 
-export const SnapshotId = z.string().regex(/^snp-[a-z0-9]+$/, "expected snp-…").brand<"SnapshotId">();
+export const SnapshotId = z.string().regex(PLATFORM_ID, "expected a snapshot id").brand<"SnapshotId">();
 export type SnapshotId = z.infer<typeof SnapshotId>;
 
 export const ProvisionHash = z.string().regex(/^[0-9a-f]{64}$/, "expected a sha256 hex digest").brand<"ProvisionHash">();

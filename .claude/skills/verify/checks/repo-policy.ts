@@ -1,28 +1,18 @@
-import { $ } from "bun";
 import { randomUUID } from "node:crypto";
-import { realpathSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
+import { rebuildCheck, rows, table } from "../scripts/db";
 import { composerPreset, type Dashboard, openDashboard, repoPill, reposPath } from "../scripts/drive";
 import { serveFakeGitHub } from "../scripts/fake-github";
 import { freshSeat } from "../scripts/fresh-state";
+import { joinHubot, MEMBER_EMAIL, OWNER_EMAIL, removeOnMembersPage } from "../scripts/people";
 
-const REPO_ROOT = join(import.meta.dir, "../../../..");
-const RUN_DIR = realpathSync(process.env.VERIFY_RUN_DIR ?? join(REPO_ROOT, ".verify/current"));
-const db = join(import.meta.dir, "../scripts/db.sh");
-const signInScript = join(import.meta.dir, "../scripts/sign-in.ts");
-const HUBOT_STATE = join(RUN_DIR, "hubot.json");
 const repo = `acme/policy-${randomUUID().slice(0, 6)}`;
 const POLICY_FORM = `form[aria-label="Policy of ${repo}"]`;
 
-const rows = async (query: string) => (await $`${db} rows ${query}`.text()).trim();
 const policyRow = () => rows(`select autonomy || '|' || coalesce(max_running::text, '-') || '|' || coalesce(default_harness, '-') || '|' || coalesce(default_model, '-') || '|' || require_bugbot::text from repos where full_name = '${repo}'`);
 const policyFacts = async () => Number(await rows(`select count(*) from events where stream = 'repo:${repo}' and type = 'repo.policy_changed'`));
-
-async function signIn(who: string, out: string, invite: string): Promise<{ ok: boolean; output: string }> {
-  const env = join(RUN_DIR, "env");
-  const result = await $`env -i HOME=${process.env.HOME ?? ""} PATH=${process.env.PATH ?? ""} sh -c ${'set -a; . "$0"; set +a; exec bun --no-env-file "$@"'} ${env} ${signInScript} ${out} ${who} ${invite}`.nothrow().quiet();
-  return { ok: result.exitCode === 0, output: `${result.stdout.toString()}${result.stderr.toString()}`.trim() };
-}
 
 type ActionPost = { action: string; contentType: string; body: string };
 
@@ -68,7 +58,7 @@ const replay = async (who: Dashboard, post: ActionPost, autonomy: string) => {
 };
 
 const served = await serveFakeGitHub({ [repo]: { installation: 7 } });
-await freshSeat("hubot");
+await freshSeat(MEMBER_EMAIL);
 const owner = await openDashboard("repo-policy");
 const failures: string[] = [];
 const expect = (ok: boolean, what: string, fact: Record<string, unknown> = {}) => {
@@ -94,13 +84,13 @@ try {
   expect((await policyFacts()) === 1, "the save appended one repo.policy_changed");
   const fact = await rows(`select payload->'changes' from events where stream = 'repo:${repo}' and type = 'repo.policy_changed' order by seq desc limit 1`);
   expect(
-    Bun.deepEquals(JSON.parse(fact), { autonomy: { from: "auto", to: "trial" }, max_running: { from: null, to: 1 }, default_harness: { from: null, to: "claude" }, default_model: { from: null, to: "claude-sonnet-5-5" } }),
+    isDeepStrictEqual(JSON.parse(fact), { autonomy: { from: "auto", to: "trial" }, max_running: { from: null, to: 1 }, default_harness: { from: null, to: "claude" }, default_model: { from: null, to: "claude-sonnet-5-5" } }),
     "repo.policy_changed names the changed fields as from and to",
     { fact },
   );
   const form = page.locator(POLICY_FORM);
   const shown = [await form.getByRole("combobox", { name: "Autonomy" }).inputValue(), await form.getByRole("combobox", { name: "Default model" }).inputValue()];
-  expect(Bun.deepEquals(shown, ["trial", "claude-sonnet-5-5"]), "after the save the form shows the saved policy", { shown });
+  expect(isDeepStrictEqual(shown, ["trial", "claude-sonnet-5-5"]), "after the save the form shows the saved policy", { shown });
 
   const unchanged = await save(owner, {});
   expect(unchanged.outcome === "Nothing changed.", "a save with nothing changed says so", { outcome: unchanged.outcome });
@@ -111,7 +101,7 @@ try {
   await owner.capture("02b-bugbot-saved", POLICY_FORM);
   expect((await policyRow()) === "trial|1|claude|claude-sonnet-5-5|true", "the row requires Bugbot", { row: await policyRow() });
   const bugbotFact = await rows(`select payload->'changes' from events where stream = 'repo:${repo}' and type = 'repo.policy_changed' order by seq desc limit 1`);
-  expect(Bun.deepEquals(JSON.parse(bugbotFact), { require_bugbot: { from: false, to: true } }), "repo.policy_changed names only require_bugbot", { fact: bugbotFact });
+  expect(isDeepStrictEqual(JSON.parse(bugbotFact), { require_bugbot: { from: false, to: true } }), "repo.policy_changed names only require_bugbot", { fact: bugbotFact });
   expect(await form.getByRole("checkbox", { name: "Require Bugbot review" }).isChecked(), "after the save the toggle shows the saved requirement");
   await form.getByRole("button", { name: "Learn more" }).click();
   const bugbotHelp = await form.getByText(/If Bugbot never reviews a PR/).innerText();
@@ -133,7 +123,7 @@ try {
   await formB.getByRole("button", { name: "Reload" }).click();
   await staleAlert.waitFor({ state: "detached" });
   const reloaded = [await formB.getByRole("combobox", { name: "Autonomy" }).inputValue(), await formB.getByRole("spinbutton", { name: "Max running jobs" }).inputValue()];
-  expect(Bun.deepEquals(reloaded, ["auto", "9"]), "Reload shows tab A's autonomy and keeps tab B's typed cap over it", { reloaded });
+  expect(isDeepStrictEqual(reloaded, ["auto", "9"]), "Reload shows tab A's autonomy and keeps tab B's typed cap over it", { reloaded });
   await formB.getByRole("button", { name: `Save policy of ${repo}` }).click();
   await formB.getByRole("status").filter({ hasText: /^Saved\.$/ }).waitFor();
   expect((await policyRow()).startsWith("auto|9|"), "the save after Reload writes the kept cap on top of tab A's autonomy", { row: await policyRow() });
@@ -146,12 +136,12 @@ try {
     return composerPreset(page);
   };
   const preset = await presetFor();
-  expect(Bun.deepEquals(preset, ["claude", "claude-sonnet-5-5"]), "the New job form switches to the repo's default harness and model", { preset });
+  expect(isDeepStrictEqual(preset, ["claude", "claude-sonnet-5-5"]), "the New job form switches to the repo's default harness and model", { preset });
   await owner.capture("03-new-job-repo-preset", "main");
 
   await page.goto("/activity");
   const activity = (await page.getByRole("list", { name: "Activity" }).innerText()).split("\n");
-  expect(activity.some((line) => line.startsWith(`octocat changed the policy of ${repo}`)), "activity shows octocat changed the policy of the repo");
+  expect(activity.some((line) => line.startsWith(`${OWNER_EMAIL} changed the policy of ${repo}`)), "activity shows the owner changed the policy of the repo");
   expect(
     activity.some((line) => line.includes("Autonomy: Auto → Trial; Max running jobs: No repo cap → 1; Default harness: Workspace default → Claude Code; Default model: Harness default → Sonnet 5.5")),
     "the activity row says what changed",
@@ -164,12 +154,7 @@ try {
   expect((await policyRow()).startsWith("off|"), "the replayed action post works for the owner", { status: ownerReplay.status(), row: await policyRow() });
   const factsBeforeMember = await policyFacts();
 
-  await page.goto("/settings/members");
-  await page.getByRole("textbox", { name: "GitHub login" }).fill("hubot");
-  await page.getByRole("button", { name: "Invite", exact: true }).click();
-  const link = await page.getByTestId("invite-link").inputValue();
-  const joined = await signIn("hubot", HUBOT_STATE, new URL(link).pathname.split("/").at(-1) ?? "");
-  expect(joined.ok, "hubot joins as a member through an invite", { output: joined.output });
+  await joinHubot(owner);
 
   member = await openDashboard("repo-policy-hubot", { as: "hubot" });
   const response = await member.page.goto(reposPath(repo));
@@ -185,18 +170,13 @@ try {
   await page.getByRole("button", { name: `Disable ${repo}` }).click();
   await page.getByRole("status").getByText(`${repo} disabled.`).waitFor();
 
-  await page.goto("/settings/members");
-  const seat = page.getByRole("region", { name: "People with access" }).locator('li[data-login="hubot"]');
-  await seat.getByRole("button", { name: "Actions for hubot" }).click();
-  await page.getByRole("menuitem", { name: "Remove" }).click();
-  await page.getByRole("alertdialog").getByRole("button", { name: "Remove" }).click();
-  await page.getByRole("region", { name: "People with access" }).locator('li[data-login="hubot"][data-state="removed"]').waitFor();
+  await removeOnMembersPage(owner, MEMBER_EMAIL, "Remove");
 
-  const rebuild = await $`${db} rebuild-check`.nothrow().quiet();
-  await Bun.write(join(owner.evidence, "rebuild-check.txt"), `${rebuild.stdout}${rebuild.stderr}`);
-  expect(rebuild.exitCode === 0, "db.sh rebuild-check is clean");
-  await Bun.write(join(owner.evidence, "db-repo.txt"), await $`${db} sql ${`select * from repos where full_name = '${repo}'`}`.text());
-  await Bun.write(join(owner.evidence, "db-repo-events.txt"), await $`${db} sql ${`select seq, stream, stream_version, type, idempotency_key, payload from events where stream = 'repo:${repo}' order by seq`}`.text());
+  const rebuild = rebuildCheck();
+  writeFileSync(join(owner.evidence, "rebuild-check.txt"), rebuild.output);
+  expect(rebuild.exitCode === 0, "db.ts rebuild-check is clean");
+  writeFileSync(join(owner.evidence, "db-repo.txt"), await table(`select * from repos where full_name = '${repo}'`));
+  writeFileSync(join(owner.evidence, "db-repo-events.txt"), await table(`select seq, stream, stream_version, type, idempotency_key, payload from events where stream = 'repo:${repo}' order by seq`));
 
   if (failures.length) throw new Error(`failed:\n${failures.join("\n")}`);
   console.log(JSON.stringify({ ok: true, evidence: [owner.evidence, member.evidence] }));
@@ -204,5 +184,5 @@ try {
   await member?.close();
   await owner.close();
   await served.stop();
-  await freshSeat("hubot");
+  await freshSeat(MEMBER_EMAIL);
 }

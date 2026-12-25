@@ -79,7 +79,7 @@ async function refuse(answer: (message: SlackReply) => Promise<void>, text: stri
 async function showPending(deps: SlackDeps, me: Principal, request: Act, { row, card, item, now }: Recorded, answer: (message: SlackReply) => Promise<void>): Promise<void> {
   if (!(await pressSlackMessage(deps.db, row.id, now))) return;
   const facts = { baseUrl: deps.baseUrl };
-  const pending = renderNotice(item, facts, { kind: "pending", text: pendingText(request.press, me.login) });
+  const pending = renderNotice(item, facts, { kind: "pending", text: pendingText(request.press, me.email) });
   const noticeNow = async () => {
     const fresh = (await inboxNow(deps, row.job, now)).item;
     return fresh?.key === row.itemKey ? renderNotice(fresh, facts) : null;

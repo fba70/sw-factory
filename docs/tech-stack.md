@@ -38,9 +38,9 @@ This page names version families, not pins. The `package.json` files at the root
 
 | Choice | Use |
 |---|---|
-| **Better Auth** | Sessions, GitHub OAuth, Drizzle adapter (`apps/web/src/auth.ts`) |
-| `@better-auth/passkey` | Passkeys added after a GitHub sign-in, on `@simplewebauthn`. The browser client is `apps/web/src/lib/auth-client.ts` |
-| Owner | One owner per deployment. `FACTORY_OWNER_GITHUB_LOGIN` names the owner, and the `owner_binding` table pins that GitHub account on first sign-in |
+| **Better Auth** | Sessions, the `emailOTP` plugin for six-digit sign-in codes, GitHub OAuth to connect a GitHub account, Drizzle adapter (`apps/web/src/auth.ts`) |
+| **Nylas Transactional Send** | Mails the sign-in codes and invites with `fetch` (`apps/web/src/email.ts`). Development prints the mail to the log when it is not configured |
+| Owner | One owner per deployment. `FACTORY_OWNER_EMAIL` names the owner, and the `owner_binding` table records the user who signed in with it |
 
 ## Data
 

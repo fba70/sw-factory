@@ -15,7 +15,7 @@ export const ControlInput = z.discriminatedUnion("action", [
 
 export type ControlRequest = { input: z.infer<typeof ControlInput>; key: string };
 
-/** Render retries a run under one task run id, so every attempt keys its control file the same. */
+/** The platform retries a run under one task run id, so every attempt keys its control file the same. */
 export function controlRequest(ctx: { metadata: { taskRunId?: string } }, raw: unknown): ControlRequest {
   const input = ControlInput.parse(raw);
   return { input, key: `${input.turn}:${input.requestId ?? ctx.metadata.taskRunId ?? randomUUID()}` };

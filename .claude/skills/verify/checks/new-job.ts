@@ -1,10 +1,13 @@
-import { $ } from "bun";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { jobText, repeatedVersions, rows } from "../scripts/db";
 import { openDashboard } from "../scripts/drive";
+import { needsPipeline } from "../scripts/run";
+
+needsPipeline("new-job");
 
 const TURN_BUDGET_MS = 600_000;
 const task = `verify new-job ${new Date().toISOString()}`;
-const db = join(import.meta.dir, "../scripts/db.sh");
 
 const dashboard = await openDashboard("new-job");
 const { page, note, capture } = dashboard;
@@ -27,14 +30,14 @@ try {
   note({ step: "reload mid-turn", timelineRows: await page.getByRole("list", { name: "Activity log" }).getByRole("listitem").count() });
 
   await page.getByRole("list", { name: "Activity log" }).getByText(/Turn 1 ended/).waitFor({ timeout: TURN_BUDGET_MS });
-  const rows = await page.getByRole("list", { name: "Activity log" }).getByRole("listitem").count();
+  const timelineRows = await page.getByRole("list", { name: "Activity log" }).getByRole("listitem").count();
   await capture("03-turn-ended", "main");
-  note({ step: "turn ended", timelineRows: rows });
+  note({ step: "turn ended", timelineRows });
 
-  const events = (await $`${db} rows ${`select count(*) from events where job = '${job}'`}`.text()).trim();
-  const repeats = (await $`${db} cursors ${job}`.text()).trim();
+  const events = (await rows(`select count(*) from events where job = '${job}'`));
+  const repeats = await repeatedVersions(job);
   note({ step: "database", events: Number(events), repeatedStreamVersions: repeats === "" ? 0 : repeats.split("\n").length });
-  await Bun.write(join(dashboard.evidence, "db-job.txt"), await $`${db} job ${job}`.text());
+  writeFileSync(join(dashboard.evidence, "db-job.txt"), await jobText(job));
   if (repeats !== "") throw new Error(`stream versions repeat for ${job}:\n${repeats}`);
 
   await page.goto("/");

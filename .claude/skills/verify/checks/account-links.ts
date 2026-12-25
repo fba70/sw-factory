@@ -1,27 +1,13 @@
-import { $ } from "bun";
-import { realpathSync } from "node:fs";
-import { join } from "node:path";
+import { rows } from "../scripts/db";
 import { type Dashboard, openDashboard } from "../scripts/drive";
 import { LINEAR_ORG, seedConnection, serveFakeIdentity, SLACK_TEAM } from "../scripts/fake-identity";
 import { clearSources, freshSeat } from "../scripts/fresh-state";
-
-const REPO_ROOT = join(import.meta.dir, "../../../..");
-const RUN_DIR = realpathSync(process.env.VERIFY_RUN_DIR ?? join(REPO_ROOT, ".verify/current"));
-const db = join(import.meta.dir, "../scripts/db.sh");
-const signInScript = join(import.meta.dir, "../scripts/sign-in.ts");
-
-const rows = async (query: string) => (await $`${db} rows ${query}`.text()).trim();
-
-async function signIn(who: string, out: string, invite: string): Promise<{ ok: boolean; output: string }> {
-  const env = join(RUN_DIR, "env");
-  const result = await $`env -i HOME=${process.env.HOME ?? ""} PATH=${process.env.PATH ?? ""} sh -c ${'set -a; . "$0"; set +a; exec bun --no-env-file "$@"'} ${env} ${signInScript} ${[out, who, invite]}`.nothrow().quiet();
-  return { ok: result.exitCode === 0, output: `${result.stdout.toString()}${result.stderr.toString()}`.trim() };
-}
+import { joinHubot, MEMBER_EMAIL, OWNER_EMAIL } from "../scripts/people";
 
 const linkedRow = (dashboard: Dashboard, provider: string) => dashboard.page.getByRole("list", { name: "Linked accounts" }).locator(`li[data-provider="${provider}"]`);
 const notice = async (dashboard: Dashboard) => (await dashboard.page.getByRole("status").innerText()).trim();
 
-await Promise.all([clearSources(["slack", "linear"]), freshSeat("hubot")]);
+await Promise.all([clearSources(["slack", "linear"]), freshSeat(MEMBER_EMAIL)]);
 const { fake, stop } = await serveFakeIdentity();
 const owner = await openDashboard("account-links");
 const failures: string[] = [];
@@ -45,11 +31,11 @@ try {
   await owner.page.goto("/settings/account");
   expect((await linkedRow(owner, "slack").innerText()).includes("Not linked"), "Slack is connected with an OAuth client, so the owner can link it");
   expect((await linkedRow(owner, "linear").innerText()).includes("Linear is not connected yet. Set up Linear."), "Linear has no OAuth client, so the owner is sent to finish it");
-  expect((await linkedRow(owner, "linear").getByRole("button", { name: "Connect Linear" }).count()) === 0, "Linear offers no Connect button");
+  expect((await linkedRow(owner, "linear").getByRole("button", { name: "Connect Linear", exact: true }).count()) === 0, "Linear offers no Connect button");
   await owner.capture("02-owner-connect-offered", "main");
 
   fake.signInAs("slack", { userId: "U0OCTO", workspaceId: SLACK_TEAM, name: "Octo Cat" });
-  await linkedRow(owner, "slack").getByRole("button", { name: "Connect Slack" }).click();
+  await linkedRow(owner, "slack").getByRole("button", { name: "Connect Slack", exact: true }).click();
   await owner.page.waitForURL(/\/settings\/account\?link=linked/);
   const authorize = fake.authorizations.at(-1);
   expect(authorize?.searchParams.get("team") === SLACK_TEAM && authorize.searchParams.get("scope") === "openid profile", "the start route sent the browser to Slack's OIDC authorize page for the connected team", {
@@ -58,7 +44,7 @@ try {
   expect((await linkedRow(owner, "slack").innerText()).includes("Linked as Octo Cat"), "the owner's Slack account is linked");
   expect((await notice(owner)) === "Your Slack account is linked.", "the page says so", { notice: await notice(owner) });
   await owner.capture("03-owner-linked", "main");
-  const ownerId = await rows("select id from users where github_login = 'octocat'");
+  const ownerId = await rows(`select id from users where email = '${OWNER_EMAIL}'`);
   const ownerFactsBefore = Number(await rows(`select coalesce(max(stream_version), 0) - 1 from events where stream = 'account:${ownerId}'`));
   expect((await rows("select user_id || '|' || external_id || '|' || workspace_id from identity_links where provider = 'slack'")) === `${ownerId}|U0OCTO|${SLACK_TEAM}`, "identity_links binds U0OCTO to the owner's user");
 
@@ -68,31 +54,26 @@ try {
   await owner.capture("04-owner-replay-refused", "main");
 
   await linkedRow(owner, "slack").getByRole("button", { name: "Disconnect Slack" }).click();
-  await linkedRow(owner, "slack").getByRole("button", { name: "Connect Slack" }).waitFor();
+  await linkedRow(owner, "slack").getByRole("button", { name: "Connect Slack", exact: true }).waitFor();
   expect((await rows("select count(*) from identity_links")) === "0", "Disconnect removes the link row");
   fake.signInAs("slack", { userId: "U0OCTO", workspaceId: "T0ELSEWHERE", name: "Octo Cat" });
-  await linkedRow(owner, "slack").getByRole("button", { name: "Connect Slack" }).click();
+  await linkedRow(owner, "slack").getByRole("button", { name: "Connect Slack", exact: true }).click();
   await owner.page.waitForURL(/\/settings\/account\?link=wrong_workspace/);
   expect((await notice(owner)).includes("another workspace"), "an account in another workspace is refused", { notice: await notice(owner) });
   expect((await rows("select count(*) from identity_links")) === "0", "and links nothing");
   await owner.capture("05-owner-wrong-workspace", "main");
 
   fake.signInAs("slack", { userId: "U0OCTO", workspaceId: SLACK_TEAM, name: "Octo Cat" });
-  await linkedRow(owner, "slack").getByRole("button", { name: "Connect Slack" }).click();
+  await linkedRow(owner, "slack").getByRole("button", { name: "Connect Slack", exact: true }).click();
   await owner.page.waitForURL(/\/settings\/account\?link=linked/);
 
-  await owner.page.goto("/settings/members");
-  await owner.page.getByRole("textbox", { name: "GitHub login" }).fill("hubot");
-  await owner.page.getByRole("button", { name: "Invite", exact: true }).click();
-  const invite = await owner.page.getByTestId("invite-link").inputValue();
-  const joined = await signIn("hubot", join(RUN_DIR, "hubot.json"), new URL(invite).pathname.split("/").at(-1) ?? "");
-  expect(joined.ok, "hubot joins as a member", { output: joined.output });
+  await joinHubot(owner);
 
   member = await openDashboard("account-links-hubot", { as: "hubot" });
   await member.page.goto("/settings/account");
   await member.capture("06-member-connect-offered", "main");
   fake.signInAs("slack", { userId: "U0HUBOT", workspaceId: SLACK_TEAM, name: "Hubot" });
-  await linkedRow(member, "slack").getByRole("button", { name: "Connect Slack" }).click();
+  await linkedRow(member, "slack").getByRole("button", { name: "Connect Slack", exact: true }).click();
   await member.page.waitForURL(/\/settings\/account\?link=linked/);
   expect((await linkedRow(member, "slack").innerText()).includes("Linked as Hubot"), "the member links their own Slack account");
   expect((await linkedRow(member, "linear").innerText()).includes("Ask the owner to connect Linear."), "the member is told to ask the owner about Linear");
@@ -101,21 +82,21 @@ try {
   await seedConnection("linear", { oauth: true });
   fake.signInAs("linear", { userId: "lin-hubot", workspaceId: LINEAR_ORG, name: "Hubot" });
   await member.page.goto("/settings/account");
-  await linkedRow(member, "linear").getByRole("button", { name: "Connect Linear" }).click();
+  await linkedRow(member, "linear").getByRole("button", { name: "Connect Linear", exact: true }).click();
   await member.page.waitForURL(/\/settings\/account\?link=linked/);
   expect((await linkedRow(member, "linear").innerText()).includes("Linked as Hubot"), "the member links Linear once the owner adds its OAuth client");
   const liveLinear = [...fake.live.values()].filter((token) => token.provider === "linear").length;
   expect(fake.revoked.length === 1 && liveLinear === 0, "the Linear token was revoked after the viewer read", { revoked: fake.revoked.length, liveLinear });
   await member.capture("08-member-linked-linear", "main");
 
-  const hubotId = await rows("select id from users where github_login = 'hubot'");
+  const hubotId = await rows(`select id from users where email = '${MEMBER_EMAIL}'`);
   expect(
     (await rows("select provider || '|' || external_id || '|' || user_id from identity_links order by provider, external_id")) === [`linear|lin-hubot|${hubotId}`, `slack|U0HUBOT|${hubotId}`, `slack|U0OCTO|${ownerId}`].join("\n"),
     "identity_links holds one row per person and provider",
   );
   const tokenRows = await rows("select count(*) from (select row_to_json(t)::text as r from identity_links t union all select row_to_json(t)::text from verifications t union all select row_to_json(t)::text from accounts t) x where r like '%-token-%'");
   expect(tokenRows === "0", "no provider token is stored in identity_links, verifications or accounts");
-  expect((await rows("select count(*) from accounts where provider_id <> 'github'")) === "0", "linking added no Better Auth account");
+  expect((await rows("select count(*) from accounts")) === "0", "linking added no Better Auth account");
 
   await owner.page.goto("/account/link/slack");
   expect(new URL(owner.page.url()).pathname === "/settings/account", "a GET of the start path lands on /settings/account and issues no state", { landed: owner.page.url() });
@@ -141,9 +122,9 @@ try {
   expect(leaked === "0", "no account fact holds a provider token");
   await owner.page.goto("/activity");
   const activity = (await owner.page.getByRole("list", { name: "Activity" }).innerText()).split("\n");
-  expect(activity.some((row) => row.startsWith("octocat linked an account")) && activity.includes("Slack · Octo Cat"), "/activity shows octocat linked an account, with the provider and name");
-  expect(activity.some((row) => row.startsWith("octocat disconnected an account")), "/activity shows the Disconnect");
-  expect(activity.some((row) => row.startsWith("hubot linked an account")) && activity.includes("Linear · Hubot"), "/activity shows hubot's own Linear link under hubot");
+  expect(activity.some((row) => row.startsWith(`${OWNER_EMAIL} linked an account`)) && activity.includes("Slack · Octo Cat"), "/activity shows octocat linked an account, with the provider and name");
+  expect(activity.some((row) => row.startsWith(`${OWNER_EMAIL} disconnected an account`)), "/activity shows the Disconnect");
+  expect(activity.some((row) => row.startsWith(`${MEMBER_EMAIL} linked an account`)) && activity.includes("Linear · Hubot"), "/activity shows hubot's own Linear link under hubot");
   await owner.capture("11-activity-links", "main");
 
   visitor = await openDashboard("account-links-visitor", { as: "anonymous" });
@@ -162,5 +143,5 @@ try {
   await owner.close();
   await stop();
   await clearSources(["slack", "linear"]);
-  await freshSeat("hubot");
+  await freshSeat(MEMBER_EMAIL);
 }

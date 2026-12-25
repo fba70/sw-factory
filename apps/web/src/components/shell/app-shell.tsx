@@ -72,7 +72,7 @@ export function NavItemBadge({ source, collapsed }: { source: NavBadge; collapse
   );
 }
 
-function AccountMenu({ login, collapsed }: { login: string; collapsed: boolean }) {
+function AccountMenu({ email, collapsed }: { email: string; collapsed: boolean }) {
   const { resolvedTheme, setTheme } = useTheme();
   const [, startTransition] = useTransition();
   const dark = resolvedTheme === "dark";
@@ -80,11 +80,11 @@ function AccountMenu({ login, collapsed }: { login: string; collapsed: boolean }
   return (
     <Menu>
       <MenuTrigger
-        aria-label={`Account menu for ${login}`}
+        aria-label={`Account menu for ${email}`}
         className="flex h-7 min-w-0 flex-1 cursor-pointer items-center gap-2 overflow-hidden rounded-md px-1.5 text-left text-[13px] outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring data-popup-open:bg-accent"
       >
-        <UserAvatar login={login} size="sm" />
-        <span className={cn("min-w-0 flex-1 truncate", fade)}>{login}</span>
+        <UserAvatar name={email} size="sm" />
+        <span className={cn("min-w-0 flex-1 truncate", fade)}>{email}</span>
         <ChevronsUpDownIcon className={cn("size-3.5 shrink-0 text-muted-foreground", fade)} />
       </MenuTrigger>
       <MenuPopup align="start" side="top" className="w-52">
@@ -188,14 +188,14 @@ function SearchButton({ collapsed, onNavigate }: { collapsed: boolean; onNavigat
 
 interface SidebarProps {
   role: Role;
-  login: string;
+  email: string;
   setup: SetupProgress | null;
   collapsed: boolean;
   onToggle?: () => void;
   onNavigate?: () => void;
 }
 
-function Sidebar({ role, login, setup, collapsed, onToggle, onNavigate }: SidebarProps) {
+function Sidebar({ role, email, setup, collapsed, onToggle, onNavigate }: SidebarProps) {
   const pathname = usePathname();
   const groups = navFor(role, setup === null);
   const active = activeHref(groups, pathname);
@@ -258,7 +258,7 @@ function Sidebar({ role, login, setup, collapsed, onToggle, onNavigate }: Sideba
         </div>
       ) : null}
       <div className="flex h-10 shrink-0 items-center gap-1 border-t px-1.5">
-        <AccountMenu login={login} collapsed={collapsed} />
+        <AccountMenu email={email} collapsed={collapsed} />
         {onToggle && !collapsed ? (
           <RailTip collapsed label={<ToggleTip collapsed={false} />}>
             <Button aria-label="Collapse sidebar" aria-expanded onClick={onToggle} size="icon-sm" variant="ghost">
@@ -271,7 +271,7 @@ function Sidebar({ role, login, setup, collapsed, onToggle, onNavigate }: Sideba
   );
 }
 
-export function AppShell({ role, login, setup, defaultCollapsed, children }: { role: Role; login: string; setup: SetupProgress | null; defaultCollapsed: boolean; children: ReactNode }) {
+export function AppShell({ role, email, setup, defaultCollapsed, children }: { role: Role; email: string; setup: SetupProgress | null; defaultCollapsed: boolean; children: ReactNode }) {
   const [collapsed, setCollapsed] = useState(defaultCollapsed);
   const [navOpen, setNavOpen] = useState(false);
 
@@ -297,7 +297,7 @@ export function AppShell({ role, login, setup, defaultCollapsed, children }: { r
     return () => desktop.removeEventListener("change", closeOnDesktop);
   }, []);
 
-  const sidebar = { role, login, setup };
+  const sidebar = { role, email, setup };
   return (
     <MotionConfig reducedMotion="user">
       <PaletteProvider role={role} setupDone={setup === null} collapsed={collapsed} onToggleSidebar={() => setCollapsed((c) => !c)}>

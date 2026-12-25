@@ -1,7 +1,8 @@
-export { endAccessOf } from "./access";
+export { disconnectGitHubAccount, gitHubAccountOf, type GitHubAccountLink, GITHUB_PROVIDER } from "./accounts";
+export { type RateLimit, withinLimits } from "./rate-limits";
 export { type ActivityEntry, type ActivityPage, type ActivitySubject, listActivity, newestActivity } from "./activity";
-export { hashInviteToken, INVITE_TOKEN, inviteByToken, inviteMember, type InviteResult, invitePath, type JoinRequest, joinMember, listMembers, type MemberRow, removeMember, type RemoveResult, seatFor } from "./members";
-export { ownerBoundAt, ownerPrincipal, principalOfGitHubUser, resolveActors } from "./actors";
+export { endSessionsOf, inviteMember, type InviteResult, type JoinRequest, joinMember, listMembers, type MemberRow, removeMember, type RemoveResult, seatFor } from "./members";
+export { ownerBoundAt, ownerPrincipal, principalOfGitHubUser, principalOfUser, resolveActors } from "./actors";
 export * from "./base-snapshots";
 export * from "./warm-snapshots";
 export * from "./snapshot-history";

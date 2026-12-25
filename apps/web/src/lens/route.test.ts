@@ -31,12 +31,12 @@ function deps(over: Partial<LensRouteDeps> = {}) {
 
 const get = (url: string, d: LensRouteDeps, kind = url.split("/lens/")[1]?.split("?")[0] ?? "") => lensResponse(new Request(`http://factory.test${url}`), { id: "dashboard%3Aabc", kind }, d);
 
-const OWNER = principalOf({ id: "owner1", githubLogin: "octocat" }, "owner");
+const OWNER = principalOf({ id: "owner1", email: "octocat@example.test" }, "owner");
 
 describe("the Lens route", () => {
   test("a member principal may read a sandbox, as can(member, read_sandbox) says", async () => {
     const { deps: d, calls } = deps();
-    const member = { ...d, principal: async () => principalOf({ id: "member1", githubLogin: "hubot" }, "member") };
+    const member = { ...d, principal: async () => principalOf({ id: "member1", email: "hubot@example.test" }, "member") };
     expect((await get("/api/jobs/x/lens/diff", member)).status).toBe(200);
     expect(calls).toEqual(["diff"]);
   });

@@ -1,17 +1,18 @@
 import { webhookRequest } from "@factory/testing";
-import { $ } from "bun";
 import { randomUUID } from "node:crypto";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { rows, table } from "../scripts/db";
 import { openDashboard, repoPill } from "../scripts/drive";
 import { serveFakeGitHub } from "../scripts/fake-github";
+import { OWNER_EMAIL } from "../scripts/people";
 
-const db = join(import.meta.dir, "../scripts/db.sh");
 const suffix = randomUUID().slice(0, 6);
 const added = `acme/web-${suffix}`;
 const privateRepo = `acme/api-${suffix}`;
 
-const repoFacts = async (repo: string) => (await $`${db} rows ${`select type || '|' || (payload->>'by') || '|' || coalesce(payload->>'enabled', '') from events where stream = 'repo:${repo}' order by seq`}`.text()).trim();
-const enabledInDb = async (repo: string) => (await $`${db} rows ${`select enabled from repos where full_name = '${repo}'`}`.text()).trim();
+const repoFacts = async (repo: string) => (await rows(`select type || '|' || (payload->>'by') || '|' || coalesce(payload->>'enabled', '') from events where stream = 'repo:${repo}' order by seq`));
+const enabledInDb = async (repo: string) => (await rows(`select enabled from repos where full_name = '${repo}'`));
 const check = (ok: boolean, message: string) => {
   if (!ok) throw new Error(message);
 };
@@ -61,7 +62,7 @@ try {
   await capture("04-enabled", "main");
   note({ step: "enabled", row: await enabledInDb(added) });
 
-  const owner = (await $`${db} rows ${"select 'user:' || id from users where github_login = 'octocat'"}`.text()).trim();
+  const owner = (await rows(`select 'user:' || id from users where email = '${OWNER_EMAIL}'`));
   const facts = await repoFacts(added);
   check(facts === [`repo.added|${owner}|`, `repo.enabled_changed|${owner}|false`, `repo.enabled_changed|${owner}|true`].join("\n"), `the repo stream of ${added} reads:\n${facts}`);
   note({ step: "add, disable and enable each appended one fact naming the owner", facts: facts.split("\n") });
@@ -78,7 +79,7 @@ try {
   const request = webhookRequest(served.webhookSecret, "installation_repositories", body, { delivery, url: `${dashboard.base}/api/github/webhook` });
   const answer = await fetch(request);
   check(answer.status === 202, `the webhook answered ${answer.status}`);
-  const verdict = (await $`${db} rows ${`select payload->>'verdict' from events where stream = 'delivery:github:${delivery}'`}`.text()).trim();
+  const verdict = (await rows(`select payload->>'verdict' from events where stream = 'delivery:github:${delivery}'`));
   note({ step: "webhook", status: answer.status, verdict });
   check(verdict === "lost access to 1 repo", `the delivery's verdict is ${JSON.stringify(verdict)}`);
 
@@ -99,13 +100,13 @@ try {
 
   await page.goto("/activity");
   const activity = (await page.getByRole("list", { name: "Activity" }).innerText()).split("\n");
-  for (const verb of ["added", "disabled", "enabled"]) check(activity.some((line) => line.startsWith(`octocat ${verb} ${added}`)), `/activity has no row "octocat ${verb} ${added}"`);
+  for (const verb of ["added", "disabled", "enabled"]) check(activity.some((line) => line.startsWith(`${OWNER_EMAIL} ${verb} ${added}`)), `/activity has no row "${OWNER_EMAIL} ${verb} ${added}"`);
   check(activity.filter((line) => line.includes(added)).length === 3, `/activity shows ${activity.filter((line) => line.includes(added)).length} rows for ${added}, not 3`);
   await capture("07-activity", "main");
   note({ step: "activity names the owner for add, disable and enable, and nothing for the webhook's disable" });
 
-  await Bun.write(join(dashboard.evidence, "db-repo-facts.txt"), await $`${db} sql ${`select stream_version, type, payload from events where stream = 'repo:${added}' order by seq`}`.text());
-  await Bun.write(join(dashboard.evidence, "db-repos.txt"), await $`${db} sql "select full_name, enabled, autonomy from repos order by full_name"`.text());
+  writeFileSync(join(dashboard.evidence, "db-repo-facts.txt"), await table(`select stream_version, type, payload from events where stream = 'repo:${added}' order by seq`));
+  writeFileSync(join(dashboard.evidence, "db-repos.txt"), await table("select full_name, enabled, autonomy from repos order by full_name"));
   console.log(JSON.stringify({ ok: true, evidence: dashboard.evidence }));
 } finally {
   await dashboard.close();

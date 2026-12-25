@@ -1,4 +1,4 @@
-import { saveGitHubApp, storedGitHubApp } from "@factory/db";
+import { gitHubAccountOf, saveGitHubApp, storedGitHubApp } from "@factory/db";
 import { convertManifest, SETUP_PATH } from "@factory/github";
 import { type NextRequest, NextResponse } from "next/server";
 import { authConfig } from "../../../../../auth";
@@ -21,7 +21,7 @@ export async function GET(request: NextRequest) {
       convert: (code) => convertManifest(code),
       save: (app, secrets) => saveGitHubApp(database, sealingKey(), app, secrets),
     },
-    { code: params.get("code"), stateValid, owner: owner.login },
+    { code: params.get("code"), stateValid, gitHubId: (await gitHubAccountOf(database, owner.id))?.gitHubId ?? null },
   );
   const result = outcome.kind === "refused" ? outcome.reason : outcome.kind;
   console.info(JSON.stringify({ level: "info", msg: "github app manifest callback", result }));

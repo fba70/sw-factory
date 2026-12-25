@@ -35,7 +35,7 @@ test("a signed-out page request goes to sign-in and comes back to the page, and 
   expect([page.status, page.headers.get("location")]).toEqual([307, "http://factory.test/sign-in?next=%2Fjobs%2Fdashboard%3A1%3Ftab%3Dlog"]);
   expect(denied(new URL("http://factory.test/account/link/slack"), { kind: "signed_out" }).headers.get("location")).toBe("http://factory.test/sign-in?next=%2Faccount%2Flink%2Fslack");
   expect(denied(new URL("http://factory.test/"), { kind: "signed_out" }).headers.get("location")).toBe("http://factory.test/sign-in");
-  const refused = denied(new URL("http://factory.test/"), { kind: "refused", refusal: { reason: "not_invited", githubLogin: "hubot" } });
+  const refused = denied(new URL("http://factory.test/"), { kind: "refused", refusal: { reason: "not_invited" } });
   expect(refused.headers.get("location")).toBe("http://factory.test/sign-in/error?error=not_invited");
 });
 

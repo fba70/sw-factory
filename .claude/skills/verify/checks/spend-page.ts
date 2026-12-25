@@ -1,10 +1,11 @@
-import { $ } from "bun";
-import { join } from "node:path";
+import { rebuildCheck, rows } from "../scripts/db";
 import { openDashboard } from "../scripts/drive";
+import { needsPipeline } from "../scripts/run";
+
+needsPipeline("spend-page");
 
 const TURN_BUDGET_MS = 600_000;
 const task = `verify spend-page ${new Date().toISOString()}`;
-const db = join(import.meta.dir, "../scripts/db.sh");
 
 function assert(ok: unknown, message: string): asserts ok {
   if (!ok) throw new Error(message);
@@ -27,7 +28,7 @@ try {
   await capture("01-spend", "main");
   const totalsText = (await totals.innerText()).replace(/\s+/g, " ");
   const turns = Number(/Turns (\d+)/.exec(totalsText)?.[1]);
-  const stored = Number((await $`${db} rows ${"select (select count(*) from turns where started_at is not null and ended_at >= now() - interval '30 days') + (select count(*) from pruned_turns where started_at is not null and ended_at >= now() - interval '30 days')"}`.text()).trim());
+  const stored = Number((await rows("select (select count(*) from turns where started_at is not null and ended_at >= now() - interval '30 days') + (select count(*) from pruned_turns where started_at is not null and ended_at >= now() - interval '30 days')")));
   note({ step: "totals", job, totalsText, turns, stored });
   assert(turns === stored && turns > 0, `the Turns total counts every turn that ran and ended in the last 30 days: ${turns} vs ${stored}`);
   assert(/Model spend \$\d+\.\d+/.test(totalsText), `the total shows the model spend: ${totalsText}`);
@@ -46,7 +47,7 @@ try {
   const sorted = await page.getByRole("table", { name: "By harness" }).getByRole("columnheader", { name: "Spend", exact: true }).getAttribute("aria-sort");
   note({ step: "default sort", sorted });
   assert(sorted === "descending", `the default sort column says so before any click: ${sorted}`);
-  const repo = (await $`${db} rows ${`select repo from jobs where id = '${job}'`}`.text()).trim();
+  const repo = (await rows(`select repo from jobs where id = '${job}'`));
   const repoRow = (await page.getByRole("table", { name: "By repository" }).getByRole("row", { name: new RegExp(`^${repo}`) }).innerText()).replace(/\s+/g, " ");
   note({ step: "By repository", repoRow });
   assert(repoRow.startsWith(repo), `By repository names the job's repository: ${repoRow}`);
@@ -79,7 +80,7 @@ try {
   await page.goto("/spend?period=month");
   await totals.waitFor();
   const monthTurns = Number(/Turns (\d+)/.exec((await totals.innerText()).replace(/\s+/g, " "))?.[1]);
-  const monthStored = Number((await $`${db} rows ${"select (select count(*) from turns where started_at is not null and ended_at >= date_trunc('month', now() at time zone 'UTC') at time zone 'UTC') + (select count(*) from pruned_turns where started_at is not null and ended_at >= date_trunc('month', now() at time zone 'UTC') at time zone 'UTC')"}`.text()).trim());
+  const monthStored = Number((await rows("select (select count(*) from turns where started_at is not null and ended_at >= date_trunc('month', now() at time zone 'UTC') at time zone 'UTC') + (select count(*) from pruned_turns where started_at is not null and ended_at >= date_trunc('month', now() at time zone 'UTC') at time zone 'UTC')")));
   note({ step: "this month", monthTurns, monthStored });
   assert(monthTurns === monthStored, `This month counts the turns since the first of the month: ${monthTurns} vs ${monthStored}`);
 
@@ -87,7 +88,7 @@ try {
   await page.waitForURL(/period=90d/);
   await page.getByRole("main").getByText(/^Model spend and the compute estimate, from /).waitFor();
   const ninetyTurns = Number(/Turns (\d+)/.exec((await totals.innerText()).replace(/\s+/g, " "))?.[1]);
-  const ninetyStored = Number((await $`${db} rows ${"select (select count(*) from turns where started_at is not null and ended_at >= now() - interval '90 days') + (select count(*) from pruned_turns where started_at is not null and ended_at >= now() - interval '90 days')"}`.text()).trim());
+  const ninetyStored = Number((await rows("select (select count(*) from turns where started_at is not null and ended_at >= now() - interval '90 days') + (select count(*) from pruned_turns where started_at is not null and ended_at >= now() - interval '90 days')")));
   note({ step: "last 90 days", ninetyTurns, ninetyStored });
   assert(ninetyTurns === ninetyStored, `Last 90 days counts the turns of the last 90 days: ${ninetyTurns} vs ${ninetyStored}`);
 
@@ -101,9 +102,9 @@ try {
   note({ step: "chart scrub", scrubbed });
   assert(/Turns \d+/.test(scrubbed) && /Compute estimate (~\$\d+\.\d+|<\$0\.01|\$0\.00)/.test(scrubbed), `the pointer on the chart shows that bucket's values: ${scrubbed}`);
 
-  const rebuild = await $`${db} rebuild-check`.nothrow();
+  const rebuild = rebuildCheck();
   note({ step: "rebuild-check", exitCode: rebuild.exitCode });
-  assert(rebuild.exitCode === 0, `projections equal a replay:\n${rebuild.stdout}`);
+  assert(rebuild.exitCode === 0, `projections equal a replay:\n${rebuild.output}`);
   console.log(JSON.stringify({ ok: true, job, evidence: dashboard.evidence }));
 } finally {
   await dashboard.close();

@@ -78,7 +78,7 @@ function cellsOf<W>(world: () => W, row: ChaosRow<W>) {
   for (const chaos of CHAOS) test(`${chaos}: ${row[chaos].expect}`, () => row[chaos].run(world()));
 }
 
-function fakeRender() {
+function fakePlatform() {
   const runners: Partial<Record<TaskName, (args: unknown[]) => Promise<unknown>>> = {};
   const runs = new Map<string, Promise<unknown>>();
   const starts: { task: TaskName; key: string }[] = [];
@@ -95,17 +95,17 @@ function fakeRender() {
   const ran = (task: TaskName, key: (k: string) => boolean = () => true) => new Set(starts.filter((s) => s.task === task && key(s.key)).map((s) => s.key)).size;
   return { runners, tasks, starts, ran };
 }
-type FakeRender = ReturnType<typeof fakeRender>;
+type FakePlatform = ReturnType<typeof fakePlatform>;
 
 function afterResponse() {
   const deferred: Promise<void>[] = [];
   return { afterResponse: (work: () => Promise<void>) => void deferred.push(work()), settled: () => Promise.all(deferred) };
 }
 
-function reconcileTicks(db: Db, render: FakeRender): (at: Date) => Promise<unknown> {
+function reconcileTicks(db: Db, platform: FakePlatform): (at: Date) => Promise<unknown> {
   const sandboxes = new SandboxClient(new FakeSandboxApi(), { pollMs: 0 });
   const target = { provisionHash: ProvisionHash.parse(randomBytes(32).toString("hex")), groupId: SandboxGroupId.parse(FAKE_DEFAULT_GROUP) };
-  return (at) => reconcile({ db, tasks: render.tasks, sandboxes, baseTarget: async () => target, unparsedGroupId: undefined, clock: () => at, log: () => {} }, { at: at.toISOString() });
+  return (at) => reconcile({ db, tasks: platform.tasks, sandboxes, baseTarget: async () => target, configuredGroup: "default", clock: () => at, log: () => {} }, { at: at.toISOString() });
 }
 
 function nextMinuteAfterAPollMinute(): number {
@@ -114,8 +114,8 @@ function nextMinuteAfterAPollMinute(): number {
   return minute;
 }
 
-async function reconcileEveryMinuteOfOnePollInterval(db: Db, render: FakeRender): Promise<void> {
-  const tick = reconcileTicks(db, render);
+async function reconcileEveryMinuteOfOnePollInterval(db: Db, platform: FakePlatform): Promise<void> {
+  const tick = reconcileTicks(db, platform);
   const first = nextMinuteAfterAPollMinute();
   for (let m = 0; m < POLL_EVERY_MINUTES; m++) await tick(new Date((first + m) * 60_000));
 }
@@ -137,7 +137,7 @@ async function openWorld() {
   const database = await freshDatabase({ setup: migrate });
   const pg = createDatabase(database.url, 4);
   await seedRepo(pg.db, repo);
-  return { database, pg, render: fakeRender() };
+  return { database, pg, platform: fakePlatform() };
 }
 
 async function closeWorld(world: { database: TestDatabase; pg: Database } | undefined) {
@@ -145,10 +145,10 @@ async function closeWorld(world: { database: TestDatabase; pg: Database } | unde
   await world?.database.drop();
 }
 
-function runSourceTasks(db: Db, render: FakeRender, links: IngestSourceDeps["links"]): void {
-  const deps: IngestSourceDeps = { db, tasks: async () => render.tasks, settings: { ...DEFAULT_SETTINGS, maxRunning: 1_000 }, links, log: () => {} };
-  render.runners.ingestSource = ([input]) => ingestSource(deps, IngestSourceInput.parse(input));
-  render.runners.pollSources = ([input]) => pollSources(deps, PollSourcesInput.parse(input));
+function runSourceTasks(db: Db, platform: FakePlatform, links: IngestSourceDeps["links"]): void {
+  const deps: IngestSourceDeps = { db, tasks: async () => platform.tasks, settings: { ...DEFAULT_SETTINGS, maxRunning: 1_000 }, links, log: () => {} };
+  platform.runners.ingestSource = ([input]) => ingestSource(deps, IngestSourceInput.parse(input));
+  platform.runners.pollSources = ([input]) => pollSources(deps, PollSourcesInput.parse(input));
 }
 
 const alice = { id: 101, login: "alice" };
@@ -158,7 +158,7 @@ async function githubIssuesWorld() {
   const github = new FakeGitHub();
   github.installations.set(repo, 1);
   github.setRole(repo, alice.login, "write");
-  runSourceTasks(world.pg.db, world.render, { github: async () => githubLink(prReader({ appId: github.appId, privateKey: github.privateKey }, github.fetch), world.pg.db) });
+  runSourceTasks(world.pg.db, world.platform, { github: async () => githubLink(prReader({ appId: github.appId, privateKey: github.privateKey }, github.fetch), world.pg.db) });
 
   type Delivery = { id: string; event: string; body: string };
   const issueDelivery = (action: "labeled" | "unlabeled", number: number): Delivery => {
@@ -190,11 +190,11 @@ async function githubIssuesWorld() {
     },
     async deliver({ id, event, body }: Delivery) {
       const later = afterResponse();
-      const response = await handleGitHubWebhook(webhookRequest(SECRET, event, body, { delivery: id }), { db: world.pg.db, tasks: async () => world.render.tasks, secret: async () => SECRET, afterResponse: later.afterResponse, log: () => {} });
+      const response = await handleGitHubWebhook(webhookRequest(SECRET, event, body, { delivery: id }), { db: world.pg.db, tasks: async () => world.platform.tasks, secret: async () => SECRET, afterResponse: later.afterResponse, log: () => {} });
       await later.settled();
       expect(response.status).toBe(202);
     },
-    ingestsOf: (...deliveries: Delivery[]) => world.render.starts.filter((s) => s.task === "ingestSource" && deliveries.some((d) => s.key === `ingest:github:${d.id}`)).map((s) => s.key),
+    ingestsOf: (...deliveries: Delivery[]) => world.platform.starts.filter((s) => s.task === "ingestSource" && deliveries.some((d) => s.key === `ingest:github:${d.id}`)).map((s) => s.key),
   };
 }
 
@@ -244,9 +244,9 @@ describeDb("webhook chaos: GitHub issues", () => {
       async run(w) {
         w.issue(4);
         const lost = w.labeled(4, new Date(Date.now() - 60_000));
-        const polls = w.render.ran("pollSources");
-        await reconcileEveryMinuteOfOnePollInterval(w.pg.db, w.render);
-        expect(w.render.ran("pollSources") - polls).toBe(1);
+        const polls = w.platform.ran("pollSources");
+        await reconcileEveryMinuteOfOnePollInterval(w.pg.db, w.platform);
+        expect(w.platform.ran("pollSources") - polls).toBe(1);
         expect(await ledger(w.pg.db, w.job(4))).toEqual({ claimed: 1, stops: 0, answers: 0 });
         await w.deliver(lost);
         expect(await ledger(w.pg.db, w.job(4))).toEqual({ claimed: 1, stops: 0, answers: 0 });
@@ -262,7 +262,7 @@ async function linearWorld() {
   const linear = new FakeLinear();
   const alice = linear.addUser("Alice Member");
   const organizationId = linear.organization.id;
-  runSourceTasks(world.pg.db, world.render, { linear: async () => linearLink(linearClient(linear.apiKey, { fetch: linear.fetch }), world.pg.db, { defaultRepo: repo, organizationId }) });
+  runSourceTasks(world.pg.db, world.platform, { linear: async () => linearLink(linearClient(linear.apiKey, { fetch: linear.fetch }), world.pg.db, { defaultRepo: repo, organizationId }) });
 
   type Delivery = { id: string; payload: Record<string, unknown> };
   const delivery = (issueId: string, updatedFrom: Record<string, unknown>): Delivery => ({ id: randomUUID(), payload: linear.issueDelivery(issueId, "update", alice, updatedFrom) });
@@ -279,7 +279,7 @@ async function linearWorld() {
       const { headers, body } = linear.sign({ ...payload, webhookTimestamp: Date.now() }, id, SECRET);
       const response = await handleLinearWebhook(new Request("https://factory.test/api/linear/webhook", { method: "POST", headers, body }), {
         db: world.pg.db,
-        tasks: async () => world.render.tasks,
+        tasks: async () => world.platform.tasks,
         inbound: async () => ({ secret: SECRET, organizationId }),
         afterResponse: later.afterResponse,
         log: () => {},
@@ -287,7 +287,7 @@ async function linearWorld() {
       await later.settled();
       expect(response.status).toBe(200);
     },
-    ingestsOf: (...deliveries: Delivery[]) => world.render.starts.filter((s) => s.task === "ingestSource" && deliveries.some((d) => s.key === `ingest:linear:${d.id}`)).map((s) => s.key),
+    ingestsOf: (...deliveries: Delivery[]) => world.platform.starts.filter((s) => s.task === "ingestSource" && deliveries.some((d) => s.key === `ingest:linear:${d.id}`)).map((s) => s.key),
   };
 }
 
@@ -337,9 +337,9 @@ describeDb("webhook chaos: Linear issues", () => {
       async run(w) {
         const issue = w.issue();
         const lost = w.labeled(issue, new Date(Date.now() - 60_000));
-        const polls = w.render.ran("pollSources");
-        await reconcileEveryMinuteOfOnePollInterval(w.pg.db, w.render);
-        expect(w.render.ran("pollSources") - polls).toBe(1);
+        const polls = w.platform.ran("pollSources");
+        await reconcileEveryMinuteOfOnePollInterval(w.pg.db, w.platform);
+        expect(w.platform.ran("pollSources") - polls).toBe(1);
         expect(await ledger(w.pg.db, w.job(issue))).toEqual({ claimed: 1, stops: 0, answers: 0 });
         await w.deliver(lost);
         expect(await ledger(w.pg.db, w.job(issue))).toEqual({ claimed: 1, stops: 0, answers: 0 });
@@ -371,7 +371,7 @@ async function githubPrWorld() {
   const jobDeps: JobDeps = {
     db: world.pg.db,
     runId: "trn-chaos",
-    tasks: world.render.tasks,
+    tasks: world.platform.tasks,
     maxRunning: NO_LIMIT,
     keptSandboxMs: 0,
     llmSettleMs: 0,
@@ -387,7 +387,7 @@ async function githubPrWorld() {
     sleep: async () => {},
     log: () => {},
   };
-  world.render.runners.advanceJob = ([input]) => advanceJob(jobDeps, AdvanceInput.parse(input));
+  world.platform.runners.advanceJob = ([input]) => advanceJob(jobDeps, AdvanceInput.parse(input));
 
   type Delivery = { id: string; body: string };
   return {
@@ -408,7 +408,7 @@ async function githubPrWorld() {
     }),
     async deliver({ id, body }: Delivery, at = new Date()) {
       const later = afterResponse();
-      const response = await handleGitHubWebhook(webhookRequest(SECRET, "pull_request", body, { delivery: id }), { db: world.pg.db, tasks: async () => world.render.tasks, secret: async () => SECRET, afterResponse: later.afterResponse, clock: () => at, log: () => {} });
+      const response = await handleGitHubWebhook(webhookRequest(SECRET, "pull_request", body, { delivery: id }), { db: world.pg.db, tasks: async () => world.platform.tasks, secret: async () => SECRET, afterResponse: later.afterResponse, clock: () => at, log: () => {} });
       await later.settled();
       expect(response.status).toBe(202);
     },
@@ -418,7 +418,7 @@ async function githubPrWorld() {
       const recorded = (await readStream(world.pg.db, `job:${job}`)).filter((e) => e.type === "merge.recorded");
       return { stage: row?.stage, prState: row?.prState, merges: merges.length, recorded: recorded.length };
     },
-    reactorRuns: (job: JobId) => world.render.ran("advanceJob", (key) => key.startsWith(`advanceJob:${job}:`)),
+    reactorRuns: (job: JobId) => world.platform.ran("advanceJob", (key) => key.startsWith(`advanceJob:${job}:`)),
   };
 }
 
@@ -469,7 +469,7 @@ describeDb("webhook chaos: GitHub pull requests", () => {
         expect(wake?.wakeAt, "an open PR's job keeps a wake row, so a lost webhook is not the only way to learn of a merge").not.toBeNull();
         expect(wake!.wakeAt!.getTime() - Date.now()).toBeLessThanOrEqual(JOB_LIMITS.quietPrPollMs);
         w.github.mergePull(13, "jan");
-        const tick = reconcileTicks(w.pg.db, w.render);
+        const tick = reconcileTicks(w.pg.db, w.platform);
         await tick(wake!.wakeAt!);
         await tick(new Date(wake!.wakeAt!.getTime() + 60_000));
         expect(await w.merged(job)).toEqual(MERGED_ONCE);
@@ -488,16 +488,16 @@ async function slackWorld() {
   const { db } = world.pg;
   const slack = new FakeSlack();
   await db.insert(schema.users).values([
-    { id: "owner1", name: "Octo Cat", email: "octocat@example.test", githubLogin: "octocat" },
-    { id: "mona1", name: "Mona", email: "mona@example.test", githubLogin: "monalisa" },
+    { id: "owner1", name: "Octo Cat", email: "octocat@example.test" },
+    { id: "mona1", name: "Mona", email: "mona@example.test" },
   ]);
   await db.insert(schema.accounts).values([
     { id: "acc-owner", userId: "owner1", providerId: "github", accountId: "583231" },
     { id: "acc-mona", userId: "mona1", providerId: "github", accountId: "583999" },
   ]);
-  await db.insert(schema.ownerBinding).values({ githubId: "583231", githubLogin: "octocat" });
-  await inviteMember(db, { login: "monalisa", by: actorOf("owner1"), requestId: randomUUID(), ownerLogin: "octocat", now: new Date() });
-  await joinMember(db, { login: "monalisa", githubId: "583999", githubLogin: "monalisa", atVersion: 1 });
+  await db.insert(schema.ownerBinding).values({ userId: "owner1", email: "octocat@example.test" });
+  await inviteMember(db, { email: "mona@example.test", by: actorOf("owner1"), requestId: randomUUID(), ownerEmail: "octocat@example.test", now: new Date() });
+  await joinMember(db, { email: "mona@example.test", userId: "mona1", atVersion: 1 });
   await linkIdentity(db, "owner1", { provider: "slack", externalId: OWNER_SLACK, workspaceId: slack.team.id, displayName: "Octo Cat" }, linkRequestId());
   await linkIdentity(db, "mona1", { provider: "slack", externalId: MONA_SLACK, workspaceId: slack.team.id, displayName: "Mona" }, linkRequestId());
   const config = { teamId: slack.team.id, teamName: slack.team.name, botUserId: slack.botUserId, oauthClientId: null, notify: { kind: "owner_dm" as const } };
@@ -531,7 +531,7 @@ async function slackWorld() {
       const later = afterResponse();
       const response = await handleSlack(press.request.clone() as Request, "interactions", {
         db,
-        tasks: async () => world.render.tasks,
+        tasks: async () => world.platform.tasks,
         signingSecret: async () => slack.signingSecret,
         baseUrl: "https://factory.example",
         afterResponse: later.afterResponse,
@@ -542,7 +542,7 @@ async function slackWorld() {
       expect(response.status).toBe(200);
     },
     answersBy: async (job: JobId) => (await readStream(db, `job:${job}`)).filter((e) => e.type === "answer.recorded").map((e) => (e.payload as { by: string; option: number | null }).by),
-    syncsFor: (...triggers: string[]) => world.render.starts.filter((s) => s.task === "slackSync" && triggers.some((t) => s.key.includes(t))).length,
+    syncsFor: (...triggers: string[]) => world.platform.starts.filter((s) => s.task === "slackSync" && triggers.some((t) => s.key.includes(t))).length,
   };
 }
 

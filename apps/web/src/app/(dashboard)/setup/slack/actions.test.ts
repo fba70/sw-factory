@@ -12,7 +12,7 @@ let startRefusal: Error | null = null;
 const KEYS = sealingKeysFrom({ FACTORY_ENCRYPTION_KEY: "n".repeat(32) });
 
 mockModule(import.meta.resolve("../../../../principal"), ({
-  requireCan: async () => ({ id: "owner1", actor: actorOf("owner1"), login: "octocat", role: "owner", sessionId: "s1" }),
+  requireCan: async () => ({ id: "owner1", actor: actorOf("owner1"), email: "octocat@example.test", role: "owner", sessionId: "s1" }),
 }));
 mockModule(import.meta.resolve("next/cache"), ({ revalidatePath: () => {} }));
 mockModule(import.meta.resolve("../../../../services"), ({

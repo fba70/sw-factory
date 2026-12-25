@@ -3,30 +3,32 @@
  * setup complete, and jobs in every column of the board, filed through the dashboard the way the owner would. Each job's
  * turn replays a scripted session from demo-jobs.ts through the real driver (see demo-agent.ts), and the PR jobs get
  * their PRs on the fake GitHub (see demo-pr.ts). Start the run with
- *   FACTORY_LOCAL_FIXTURE=<repo>/.verify/demo/agent.acp.jsonl up.sh
+ *   FACTORY_LOCAL_FIXTURE=<repo>/.verify/demo/agent.acp.jsonl up.ts
  * then run this, then demo-shots.ts. It records the hero job's timeline while it streams to .verify/demo/hero.webm.
  */
 import { RECIPE_PATH } from "@factory/core";
 import { jobKeyOf } from "@factory/db";
-import { uuidOf } from "@factory/sources";
-import { $ } from "bun";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import type { Page } from "playwright";
+import { uuidOf } from "../../../../packages/sources/src";
+import { rows } from "./db";
 import { demoFixture } from "./demo-agent";
 import { DEMO_REPOS, type DemoJob, ENDING, HERO, HERO_BASE, HERO_FILES, PR_JOBS, QUEUED, RUNNING, TRIAL_REPOS } from "./demo-jobs";
 import { demoPrs } from "./demo-pr";
 import { composerPreset, openDashboard, pickHarness, repoPill, reposPath } from "./drive";
 import { serveFakeGitHub } from "./fake-github";
+import { connectGitHubAs, OCTOCAT_ON_GITHUB, OWNER_EMAIL } from "./people";
+import { needsPipeline, REPO_ROOT, runEnv } from "./run";
 
-const REPO_ROOT = join(import.meta.dir, "../../../..");
-const RUN_DIR = process.env.VERIFY_RUN_DIR ?? join(REPO_ROOT, ".verify/current");
+needsPipeline("demo-seed");
+
 const DEMO_DIR = join(REPO_ROOT, ".verify/demo");
-const env = Object.fromEntries([...(await Bun.file(join(RUN_DIR, "env")).text()).matchAll(/^([A-Z_]+)=(.*)$/gm)].map((m) => [m[1]!, m[2]!]));
+const env = runEnv();
 const FIXTURE = env.FACTORY_LOCAL_FIXTURE ?? "";
 if (FIXTURE !== join(DEMO_DIR, "agent.acp.jsonl")) throw new Error(`start the run with FACTORY_LOCAL_FIXTURE=${join(DEMO_DIR, "agent.acp.jsonl")}, so each job replays its own script`);
-const db = join(import.meta.dir, "db.sh");
-const rows = async (query: string) => (await $`${db} rows ${query}`.quiet().text()).trim();
 /** The harness form checks each provider's key shape; nothing calls the provider locally. */
 const KEY_PREFIX = { claude: "sk-ant-api03-", codex: "sk-", cursor: "key_", grok: "xai-" } as const;
 const HARNESS_NAMES = { claude: "Claude Code", codex: "Codex", cursor: "Cursor", grok: "Grok Build" } as const;
@@ -37,7 +39,7 @@ async function until(read: () => Promise<boolean>, what: string, ms = 180_000) {
   const end = Date.now() + ms;
   while (!(await read())) {
     if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
-    await Bun.sleep(500);
+    await sleep(500);
   }
 }
 
@@ -51,16 +53,17 @@ function writeFixture(job: DemoJob) {
 }
 
 /** The scratch workspace keeps a checkout it finds, so a job whose workspace exists before its turn starts from this commit. */
-async function seedWorkspace(id: string, files: Record<string, string>) {
+function seedWorkspace(id: string, files: Record<string, string>): void {
   const dir = join(env.FACTORY_LOCAL_SANDBOX_ROOT ?? "", "workspace", jobKeyOf(id as never));
   rmSync(dir, { recursive: true, force: true });
   for (const [path, text] of Object.entries(files)) {
     mkdirSync(dirname(join(dir, path)), { recursive: true });
     writeFileSync(join(dir, path), text);
   }
-  const git = ["-c", "user.name=Dana Reyes", "-c", "user.email=dana@acme.dev", "-C", dir];
-  await $`git -C ${dir} init -q -b main && git ${git} add -A && git ${git} commit -q -m ${"checkout: confirm the order before redirecting"}`.quiet();
-  return dir;
+  const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Dana Reyes", "-c", "user.email=dana@acme.dev", "-C", dir, ...args]);
+  git("init", "-q", "-b", "main");
+  git("add", "-A");
+  git("commit", "-q", "-m", "checkout: confirm the order before redirecting");
 }
 
 /** Files the job from the Home composer and returns its id once its agent has read the fixture. */
@@ -75,7 +78,7 @@ async function fileJob(page: Page, job: DemoJob, { waitForAgent = true, base }: 
   if (harness !== job.harness || (job.model && model === "")) throw new Error(`the composer would post ${harness} ${model} for ${job.title}`);
   const submission = await page.locator('input[name="submissionId"]').inputValue();
   const expected = `dashboard:${uuidOf(submission, job.title)}`;
-  if (base) await seedWorkspace(expected, base);
+  if (base) seedWorkspace(expected, base);
   await page.getByRole("button", { name: "Start job" }).click();
   await page.waitForURL(/\/jobs\/[^/]+$/);
   const id = decodeURIComponent(new URL(page.url()).pathname.split("/").at(-1) ?? "");
@@ -110,15 +113,7 @@ try {
     await until(async () => (await rows(`select autonomy from repos where full_name = '${repo}'`)) === "trial", `${repo}'s autonomy to save`, 30_000);
   }
 
-  const cdp = await dashboard.context.newCDPSession(page);
-  await cdp.send("WebAuthn.enable");
-  await cdp.send("WebAuthn.addVirtualAuthenticator", {
-    options: { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
-  });
-  await page.goto("/settings/account");
-  await page.getByRole("textbox", { name: "Passkey name (optional)" }).fill("MacBook Pro");
-  await page.getByRole("button", { name: "Add passkey" }).click();
-  await page.getByRole("list", { name: "Passkeys" }).waitFor();
+  await connectGitHubAs(OWNER_EMAIL, OCTOCAT_ON_GITHUB);
 
   await page.goto("/settings/harnesses");
   await page.waitForLoadState("networkidle").catch(() => {});
@@ -165,7 +160,7 @@ try {
   const openedAt = Date.now();
   const hero = await fileJob(heroDashboard.page, HERO, { base: HERO_BASE });
   await until(async () => (await rows(`select count(*) from events where job = '${hero}' and payload::text like '%repeat-each=20%'`)) !== "0", "the hero to start its last command", 180_000);
-  await Bun.sleep(3_000);
+  await sleep(3_000);
   const videoPath = await heroDashboard.page.video()?.path();
   await heroDashboard.close();
   writeFileSync(join(DEMO_DIR, "hero.json"), `${JSON.stringify({ job: hero, video: videoPath, openedAt })}\n`);

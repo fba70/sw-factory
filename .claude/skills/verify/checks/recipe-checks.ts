@@ -1,16 +1,20 @@
 import { AttemptNumber, checksKey, JobId, parseRecipe, RECIPE_PATH, shortSha } from "@factory/core";
 import { checksSandboxNameOf, recipeHashOf } from "@factory/db";
-import { renderTasks } from "@factory/sandbox";
-import { $ } from "bun";
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import type { Locator, Page } from "playwright";
+import { localTasks } from "../../../../packages/sandbox/src";
+import { jobText, rebuildCheck, repeatedVersions, rows } from "../scripts/db";
 import { openDashboard, repoPill, reposPath } from "../scripts/drive";
 import { serveFakeGitHub } from "../scripts/fake-github";
+import { needsPipeline, runEnv } from "../scripts/run";
+
+needsPipeline("recipe-checks");
 
 const TURN_BUDGET_MS = 600_000;
-const db = join(import.meta.dir, "../scripts/db.sh");
 const suffix = randomUUID().slice(0, 6);
 // Shorter than the 40 characters logExcerpt redacts by shape, so only the value redaction can hide it.
 const VALUE = `vfy-${randomUUID().slice(0, 8)}`;
@@ -23,15 +27,9 @@ const RECIPE = {
 } as const;
 const repo = `acme/checks-${suffix}`;
 
-const rows = async (query: string) => (await $`${db} rows ${query}`.text()).trim();
 const check = (ok: boolean, message: string) => {
   if (!ok) throw new Error(message);
 };
-
-function runEnv(): Record<string, string> {
-  const file = join(process.env.VERIFY_RUN_DIR ?? join(import.meta.dir, "../../../../.verify/current"), "env");
-  return Object.fromEntries([...readFileSync(file, "utf8").matchAll(/^([A-Z_]+)=(.*)$/gm)].map((m) => [m[1]!, m[2]!]));
-}
 
 async function reloadUntil(page: Page, path: string, target: Locator, what: string, timeoutMs = 60_000) {
   const deadline = Date.now() + timeoutMs;
@@ -39,7 +37,7 @@ async function reloadUntil(page: Page, path: string, target: Locator, what: stri
     await page.goto(path);
     if (await target.isVisible()) return;
     if (Date.now() > deadline) throw new Error(`${path} never showed ${what}`);
-    await Bun.sleep(1_000);
+    await sleep(1_000);
   }
 }
 
@@ -65,7 +63,7 @@ try {
 
   const tasks = (() => {
     for (const [name, value] of Object.entries(env)) process.env[name] = value;
-    return renderTasks(env.RENDER_API_KEY ?? "local-dev", env.FACTORY_WORKFLOW_SLUG ?? "local", { localDev: true });
+    return localTasks(env);
   })();
   const timeline = page.getByRole("list", { name: "Activity log" });
   const attempt = AttemptNumber.parse(1);
@@ -81,14 +79,14 @@ try {
     await timeline.getByText(/Turn 1 ended/).waitFor({ timeout: TURN_BUDGET_MS });
     note({ step: `turn 1 of the ${label} job ended in the scratch workspace`, job });
     const key = await rows(`select key from jobs where id = '${job}'`);
-    const sha = (await $`git -C ${join(env.FACTORY_LOCAL_SANDBOX_ROOT ?? "", "workspace", key)} rev-parse HEAD`.text()).trim();
+    const sha = execFileSync("git", ["-C", join(env.FACTORY_LOCAL_SANDBOX_ROOT ?? "", "workspace", key), "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
     // A scratch workspace never opens a PR, so the reactor never reaches start_checks: the check starts the task under the reactor's key.
     const { runId } = await tasks.start("runChecks", [{ job, attempt, sha }], checksKey(job, attempt, sha));
     note({ step: "started runChecks at the scratch head", sha, runId, key: checksKey(job, attempt, sha) });
     const deadline = Date.now() + 180_000;
     while ((await rows(`select count(*) from events where type = 'checks.finished' and stream = 'attempt:${job}#1'`)) !== "1") {
       check(Date.now() < deadline, `no checks.finished for ${job} within 3 minutes; status ${await tasks.status(runId)}`);
-      await Bun.sleep(1_000);
+      await sleep(1_000);
     }
     const payload = JSON.parse(await rows(`select payload::text from events where type = 'checks.finished' and stream = 'attempt:${job}#1'`)) as Finished;
     return { job, sha, payload };
@@ -145,11 +143,11 @@ try {
   check(live.length === 0, `the checks sandbox ${name} is still listed: ${live.join(", ")}`);
   note({ step: "event, projection and sandbox", payload, evidence: JSON.parse(evidence), sandbox: name, liveEntries: live.length });
 
-  await Bun.write(join(dashboard.evidence, "db-job.txt"), await $`${db} job ${job}`.text());
-  const repeats = (await $`${db} cursors ${job}`.text()).trim();
+  writeFileSync(join(dashboard.evidence, "db-job.txt"), await jobText(job));
+  const repeats = await repeatedVersions(job);
   check(repeats === "", `stream versions repeat for ${job}:\n${repeats}`);
-  const rebuild = await $`${db} rebuild-check`.nothrow().quiet();
-  await Bun.write(join(dashboard.evidence, "rebuild-check.txt"), rebuild.stdout.toString() + rebuild.stderr.toString());
+  const rebuild = rebuildCheck();
+  writeFileSync(join(dashboard.evidence, "rebuild-check.txt"), rebuild.output);
   check(rebuild.exitCode === 0, `rebuild-check exited ${rebuild.exitCode}`);
   note({ step: "projections equal a replay", rebuildExit: rebuild.exitCode });
 

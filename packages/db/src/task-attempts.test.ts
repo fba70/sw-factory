@@ -60,7 +60,7 @@ describeDb("task attempts on Postgres", () => {
     }
   });
 
-  test("a run with no Render id runs in-process, where nothing retries it", async () => {
+  test("a run with no platform id runs in-process, where nothing retries it", async () => {
     expect(await beginTaskAttempt(pg.db, "runTurn", undefined)).toEqual({ runId: "local", last: true });
   });
 });

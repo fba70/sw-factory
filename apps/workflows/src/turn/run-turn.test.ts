@@ -348,7 +348,7 @@ describeDb("runTurn against Postgres, a local sandbox and the real driver", () =
   );
 
   test(
-    "dropped execs at the reattach of a live driver fail the attempt for Render to retry, and never end the turn or reap its driver",
+    "dropped execs at the reattach of a live driver fail the attempt for the platform to retry, and never end the turn or reap its driver",
     async () => {
       const flaky = Object.create(api) as LocalSandboxApi;
       let dropping = false;

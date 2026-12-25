@@ -1,4 +1,4 @@
-import { type CredentialSource, type RepoFullName, SANDBOX_IDLE_TAIL_MS, type SandboxId, sandboxCredential, type SnapshotId, type TurnProgress } from "@factory/core";
+import { type CredentialSource, type RepoFullName, SANDBOX_BILLING, type SandboxId, sandboxCredential, type SnapshotId, type TurnProgress } from "@factory/core";
 import { loadTurnProgress, recordTurnFact } from "@factory/db";
 import type { NetworkPolicy, SandboxInfo, SandboxStatus } from "@factory/sandbox";
 import { FACTORY_ROOT } from "@factory/driver/host";
@@ -10,8 +10,8 @@ import type { CloneCredential, GitHubBlock, TurnDeps, WorkspaceSource } from "./
 const q = (arg: string) => `'${arg.replaceAll("'", `'\\''`)}'`;
 
 export const ALIVE: SandboxStatus[] = ["creating", "running", "suspending", "suspended", "resuming"];
-const IDLE_TIMEOUT_SECONDS = SANDBOX_IDLE_TAIL_MS / 1000;
-/** Render's default workspace maximum (30 days). A snapshot-born sandbox would otherwise inherit the builder's short timeout, and later turns of the attempt reuse it after long waits. */
+const IDLE_TIMEOUT_SECONDS = SANDBOX_BILLING.idleTailMs / 1000;
+/** The platform's default workspace maximum (30 days). A snapshot-born sandbox would otherwise inherit the builder's short timeout, and later turns of the attempt reuse it after long waits. */
 export const JOB_SANDBOX_TIMEOUT_SECONDS = 30 * 24 * 3600;
 
 export type Attach = { kind: "attached"; sandboxId: SandboxId } | { kind: "no_snapshot" };
@@ -20,7 +20,7 @@ export type Attach = { kind: "attached"; sandboxId: SandboxId } | { kind: "no_sn
 export const warmOf = (p: Pick<TurnProgress, "job" | "setup">): WarmFor => (p.setup.state === "none" ? null : { repo: p.job.repo, recipeHash: p.setup.recipe });
 
 /**
- * Render does not say which snapshot a sandbox came from, so one adopted after a crash before `sandbox.attached` records
+ * The platform does not say which snapshot a sandbox came from, so one adopted after a crash before `sandbox.attached` records
  * the snapshot a create would pick now.
  */
 export async function attachSandbox(deps: TurnDeps, p: TurnProgress, name: string, policy: NetworkPolicy, credential: CredentialSource): Promise<Attach> {

@@ -14,7 +14,7 @@ let database: Database | undefined;
 mockModule(import.meta.resolve("../../../../principal"), ({
   requireCan: async (action: Action) => {
     if (!can(role, action)) notFound();
-    return { id: "owner1", actor: actorOf("owner1"), login: "octocat", role, sessionId: "s1" };
+    return { id: "owner1", actor: actorOf("owner1"), email: "octocat@example.test", role, sessionId: "s1" };
   },
 }));
 mockModule(import.meta.resolve("../../../../services"), ({
@@ -40,7 +40,7 @@ describeDb("the encryption key page's confirmation", () => {
   beforeAll(async () => {
     pg = await freshDatabase({ setup: migrate });
     database = createDatabase(pg.url, 2);
-    await database.db.insert(schema.users).values({ id: "owner1", name: "Octo Cat", email: "octocat@example.test", githubLogin: "octocat" });
+    await database.db.insert(schema.users).values({ id: "owner1", name: "Octo Cat", email: "octocat@example.test" });
   });
   beforeEach(() => {
     role = "owner";

@@ -6,7 +6,7 @@ import { db, lens, reads } from "../src/services";
 const [job, path = "LENS_PLANTED.txt"] = process.argv.slice(2);
 if (!job) throw new Error("usage: lens-check.ts <job> [path]");
 
-const ownerCheckSkipped = async () => principalOf({ id: "lens-check", githubLogin: "lens-check" }, "owner");
+const ownerCheckSkipped = async () => principalOf({ id: "lens-check", email: "lens-check@factory.test" }, "owner");
 const deps = { principal: ownerCheckSkipped, slotOf: (id: Parameters<typeof lensSlotOf>[1], attempt?: Parameters<typeof lensSlotOf>[2]) => lensSlotOf(db().db, id, attempt), lens, reads: reads() };
 const id = encodeURIComponent(job);
 for (const [kind, query] of [

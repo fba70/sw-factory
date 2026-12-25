@@ -4,23 +4,24 @@ This directory is the maintained source for verifying the dashboard's user-facin
 
 ## Baseline preconditions
 
-- A run is up: `.claude/skills/verify/scripts/up.sh` printed `verify: up`, and `doctor.sh` exits 0 with no `WARN` line.
-- The browser is signed in as the owner `octocat` through `openDashboard(check)` from `scripts/drive.ts`.
+- A run is up: `node --import tsx .claude/skills/verify/scripts/up.ts` printed `verify: up`, and `doctor.ts` exits 0 with no `WARN` line.
+- The browser is signed in as the owner `octocat@example.com` through `openDashboard(check)` from `scripts/drive.ts`.
 - The database starts empty apart from the owner. Each check files its own job, with a unique task text such as `verify <check> <ISO time>`.
-- Drive only a run that `up.sh` started in this checkout.
+- The pipeline does not run until step 4 of the move to Vercel. "Local" in a feature file means that a local run proves it once the pipeline is back; [SKILL.md](../SKILL.md) lists the checks that work now.
+- Drive only a run that `up.ts` started in this checkout.
 
 ## Driving conventions
 
 - Navigate with paths relative to `VERIFY_BASE_URL`. Encode job ids with `encodeURIComponent`, because they contain a colon.
-- Use roles and accessible names, as each feature file lists them. Run `bun .claude/skills/verify/scripts/drive.ts <path>` to read the live ARIA tree when a name has changed.
-- The sidebar is the `complementary` landmark named `Sidebar`, so scope a nav link with `getByRole("complementary", { name: "Sidebar" }).getByRole("link", { name })`. Each page's footer band ends in the `Runs on Render` link (`Render` alone below the `sm` breakpoint) with Render's mark, which opens render.com in a new tab. Each page's header band is the `banner`, and its content is `main#content`, the target of the `Skip to content` link that is the first Tab stop. Below the `md` breakpoint it moves into a sheet that `Open navigation` opens. `Sign out` and `Account` (`/settings/account`) sit in the menu that the `Account menu for <login>` button opens. The `Inbox` link is named `Inbox, N need you` while N is above 0, and shows N as a blue number (`[data-inbox-badge]`); the collapsed rail shows a dot instead, with `Inbox · N` in its tooltip. While setup is unfinished the collapsed rail also dots the `Setup` link, named `Setup, D of T done`. Settings pages scope their section links with `getByRole("navigation", { name: "Settings sections" })`.
+- Use roles and accessible names, as each feature file lists them. Run `node --import tsx .claude/skills/verify/scripts/drive.ts <path>` to read the live ARIA tree when a name has changed.
+- The sidebar is the `complementary` landmark named `Sidebar`, so scope a nav link with `getByRole("complementary", { name: "Sidebar" }).getByRole("link", { name })`. Each page's header band is the `banner`, and its content is `main#content`, the target of the `Skip to content` link that is the first Tab stop. Below the `md` breakpoint it moves into a sheet that `Open navigation` opens. `Sign out` and `Account` (`/settings/account`) sit in the menu that the `Account menu for <email>` button opens. The `Inbox` link is named `Inbox, N need you` while N is above 0, and shows N as a blue number (`[data-inbox-badge]`); the collapsed rail shows a dot instead, with `Inbox · N` in its tooltip. While setup is unfinished the collapsed rail also dots the `Setup` link, named `Setup, D of T done`. Settings pages scope their section links with `getByRole("navigation", { name: "Settings sections" })`.
 - Wait on visible text or a role, not on a fixed delay. A turn on the default fixture takes about 30 s at 400 ms per frame.
-- Pair each UI proof with a read through `scripts/db.sh`.
+- Pair each UI proof with a read through `scripts/db.ts`.
 
 ## Proof and skip reporting
 
 - Capture the action and the state after it with `capture(step)`, and record facts with `note({...})`.
-- Database proof: `db.sh job <id>` saved next to the screenshots, `db.sh cursors <id>` empty, and `db.sh rebuild-check` exit 0 after any mutation.
+- Database proof: `db.ts job <id>` saved next to the screenshots, `db.ts cursors <id>` empty, and `db.ts rebuild-check` exit 0 after any mutation.
 - `browser.log` in the evidence folder has no `pageerror` and no unexpected `http 5xx`.
 - When a path needs GitHub or a real agent, report it as not verified locally. The one exception is the GitHub API the dashboard and `syncRepo` call, which a check can serve from a fake (see [Repositories](./repositories.md)). Name what blocked it: a `Task Not found: local/<task>` line in `logs/workflows.log`, or the recording not applying a steer.
 
@@ -36,11 +37,11 @@ Each feature file starts with an H1 title and one paragraph describing the user-
 - [Job controls](./job-controls.md) covers Stop, Interrupt, Steer, Take over, Hand back, Retry and the Command, Diff and Files tabs.
 - [Job diff and review](./job-diff.md) covers the Diff tab's file tree, Viewed, split and unified, line comments, and Request changes as one steer.
 - [Inbox and activity](./inbox-and-activity.md) covers the Inbox items and the activity log of what people did.
-- [Sign-in and the owner gate](./auth.md) covers signed-out redirects, 401s on streams, the owner binding, refused accounts and passkeys.
+- [Sign-in and the owner gate](./auth.md) covers signed-out redirects, 401s on streams, the mailed code, an address with no access, and the GitHub connection.
 - [Slack](./slack.md) covers `/setup/slack`, the optional checklist step, and the signed `/factory` and shortcut requests.
 - [Linked accounts](./account-links.md) covers linking a Slack or Linear account on `/settings/account`, the fake identity provider, and what a link never does.
 - [Linear connection](./linear.md) covers connecting Linear on `/setup/linear`, the optional setup step, and the Linear webhook route against a fake Linear.
-- [Members and invites](./members.md) covers inviting by GitHub login, joining through the link, what a member may do, revoking, removing and the seat rows in the activity log.
+- [Members and invites](./members.md) covers inviting by email address, joining with a code, what a member may do, revoking, removing and the seat rows in the activity log.
 - [Connections](./connections.md) covers the Harnesses settings page (`/settings/harnesses`) for harness credentials.
 - [Repositories](./repositories.md) covers adding, disabling and enabling repositories, each repository's policy (autonomy, cap, default harness), the recipe read from each repository's main, and the webhook that disables a repository the GitHub App lost.
 - [Workspace settings](./settings.md) covers the Settings area and its section nav, the General section on `/settings`, the `settings` row and its `settings.changed` facts, the New job form's preset and the member's 404.

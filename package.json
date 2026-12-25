@@ -10,6 +10,7 @@
     "build:web": "pnpm run build:driver && pnpm --filter @factory/web build",
     "start:web": "pnpm --filter @factory/web start",
     "build:driver": "tsx packages/driver/scripts/build.ts",
+    "owner:code": "node --env-file-if-exists=.env.local --import tsx apps/web/scripts/owner-code.ts",
     "db:generate": "cd packages/db && drizzle-kit generate",
     "db:migrate": "tsx packages/db/src/cli.ts migrate",
     "db:rebuild": "tsx packages/db/src/cli.ts rebuild",

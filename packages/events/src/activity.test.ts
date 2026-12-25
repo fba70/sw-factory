@@ -43,17 +43,17 @@ describe("activityOf", () => {
     ]);
   });
 
-  test("a seat's facts name who invited, who joined by GitHub login, and whether a removal revoked an invite", () => {
+  test("a seat's facts name who invited, who joined, and whether a removal revoked an invite", () => {
     const request_id = "6f1c1c7e-1b9a-4d0e-9d5e-2f0c4f3e9a16";
     const rows = activityOf([
-      fact({ type: "member.invited", payload: { login: "hubot", token_hash: "a".repeat(64), expires_at: "2026-12-08T00:00:00Z", by: "user:u1" as never, request_id } }),
-      fact({ type: "member.joined", payload: { login: "hubot", github_id: "480938", github_login: "Hubot" } }),
-      fact({ type: "member.removed", payload: { login: "hubot", by: "user:u1" as never, request_id, was: "member" } }),
-      fact({ type: "member.removed", payload: { login: "mona", by: "user:u1" as never, request_id, was: "invited" } }),
+      fact({ type: "member.invited", payload: { email: "hubot@example.test", expires_at: "2026-12-08T00:00:00Z", by: "user:u1" as never, request_id } }),
+      fact({ type: "member.joined", payload: { email: "hubot@example.test", by: "user:u2" as never } }),
+      fact({ type: "member.removed", payload: { email: "hubot@example.test", by: "user:u1" as never, request_id, was: "member" } }),
+      fact({ type: "member.removed", payload: { email: "mona@example.test", by: "user:u1" as never, request_id, was: "invited" } }),
     ]);
     expect(rows.map(({ actor, action, attempt }) => [actor, action, attempt])).toEqual([
       ["user:u1", "invited", null],
-      ["Hubot", "joined", null],
+      ["user:u2", "joined", null],
       ["user:u1", "removed", null],
       ["user:u1", "revoked_invite", null],
     ]);

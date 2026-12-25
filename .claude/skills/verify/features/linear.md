@@ -5,7 +5,7 @@ The owner connects Linear on `/setup/linear`: a personal API key, a default repo
 ## Sub-features
 
 - `linear-optional-step` shows `Connect Linear` on `/setup` under `Optional` (`data-optional`), `data-state="todo"` until connected and `done` after, and never changes `data-setup-remaining`. Local.
-- `linear-saved-activity` records each save of an API key as one `source.saved` on `source:linear`, which names no key, and `/activity` lists `octocat saved the connection to Linear`. Local.
+- `linear-saved-activity` records each save of an API key as one `source.saved` on `source:linear`, which names no key, and `/activity` lists `octocat@example.com saved the connection to Linear`. Local.
 - `linear-connect-refused` ends in `Failed` with `Linear refused the API key` when the fake rejects the key. Local.
 - `linear-connect` ends in `Connected`, names the workspace and the webhook URL, creates one webhook and the three labels in the fake, stores the default repo and keeps the key sealed. Local.
 - `linear-check-again` shows `Check again` while the connection is checking or failed, and an outage that outlasts the task's retries ends in `Failed` with "Linear could not be reached"; it restarts `connectLinear` for the saved key, which ends in `Connected` once the fake accepts it. Local.
@@ -19,9 +19,11 @@ The owner connects Linear on `/setup/linear`: a personal API key, a default repo
 
 ## Driving it with Playwright
 
+This recipe needs the pipeline, so it waits for step 4 of the move to Vercel ([SKILL.md](../SKILL.md)).
+
 Preconditions:
 
-- Baseline from the README. `bun .claude/skills/verify/checks/linear-setup.ts` runs every local sub-feature.
+- Baseline from the README. `node --import tsx .claude/skills/verify/checks/linear-setup.ts` runs every local sub-feature.
 - `serveFakeLinear(apiKey)` from `scripts/fake-linear.ts` serves `FakeLinear` on the run's `FACTORY_LOCAL_LINEAR_API_URL`, which the local workflow server's `connectLinear` calls. Its `deliver(payload)` posts a delivery signed with the webhook secret `connectLinear` gave it.
 
 Steps:
@@ -29,10 +31,10 @@ Steps:
 - `page.locator('[data-step="linear"]')` on `/setup`; its `Connect Linear` link opens `/setup/linear`.
 - `getByLabel("API key")`, `getByLabel("Default repository")`, then `getByRole("button", { name: "Connect Linear" })`. Wait for `getByRole("status")`, then reload until `[data-linear-state]` reads `connected` or `failed`.
 - `[data-linear-failure]` holds the failure reason, and `getByRole("button", { name: "Check again" })` restarts the check; `[data-linear-organization]` the workspace and webhook URL; `getByRole("list", { name: "Recent Linear deliveries" })` the verdicts.
-- Pair with `db.sh rows "select state, config from source_connections where source = 'linear'"`.
+- Pair with `db.ts rows "select state, config from source_connections where source = 'linear'"`.
 
 ## Gotchas
 
 - The page never reads the API key back. Leave it blank to change only the default repository; a new OAuth client needs the key again.
 - `connectLinear` keeps the stored webhook secret, so a delivery signed before a save still verifies after it.
-- A run started before this checkout added `FACTORY_LOCAL_LINEAR_API_URL` to `up.sh` has no fake Linear address; restart it.
+- A run started before this checkout added `FACTORY_LOCAL_LINEAR_API_URL` to `up.ts` has no fake Linear address; restart it.

@@ -1,11 +1,11 @@
-import { renderSandboxApi, resolveWorkspaceId, SandboxClient, workflowSlug } from "@factory/sandbox";
+import { connectLocalOperator, connectOperator } from "@factory/sandbox";
 import fs from "node:fs/promises";
 import { type Args, gateRefusal, parseArgs } from "./args";
 import { systemClock } from "./clock";
 import { repoReader } from "./github";
 import type { Scenario } from "./model";
-import { localFaults, renderFaults } from "./faults";
-import { opsClient, renderRunTask, renderWorkflows } from "./ops";
+import { localFaults, platformFaults } from "./faults";
+import { opsClient } from "./ops";
 import { plan } from "./plan";
 import { type Outcome, type Ports, type Resume, run } from "./runner";
 import { SCENARIOS } from "./scenarios";
@@ -117,23 +117,11 @@ async function connect(env: Env, local: boolean): Promise<Ports> {
   const repo = repoReader(env.ACCEPTANCE_REPO || DEFAULT_REPO, env.ACCEPTANCE_GITHUB_TOKEN || null);
   const log = (line: string) => console.log(line);
   if (local) {
-    if (!env.RENDER_LOCAL_DEV_URL) throw new Error("--local needs RENDER_LOCAL_DEV_URL; load .verify/current/env");
-    const workflows = renderWorkflows({ token: "local-dev", localDevUrl: env.RENDER_LOCAL_DEV_URL });
-    return { ops: opsClient(renderRunTask(workflows), "local"), repo, clock: systemClock, log, faults: localFaults(workflows) };
+    const { runTask, runs } = connectLocalOperator(env, "--local");
+    return { ops: opsClient(runTask), repo, clock: systemClock, log, faults: localFaults(runs) };
   }
-  const token = env.RENDER_API_KEY;
-  if (!token) throw new Error("a live run needs RENDER_API_KEY");
-  const workflows = renderWorkflows({ token });
-  let sandboxes: Promise<SandboxClient> | undefined;
-  const sandboxClient = () =>
-    (sandboxes ??= resolveWorkspaceId(token, env.RENDER_WORKSPACE_ID)
-      .then((workspace) => new SandboxClient(renderSandboxApi(token, workspace)))
-      .catch((error: unknown) => {
-        sandboxes = undefined;
-        throw error;
-      }));
-  const faults = renderFaults({ apiKey: token, env, runs: workflows, sandboxes: sandboxClient });
-  return { ops: opsClient(renderRunTask(workflows), await workflowSlug(token, env)), repo, clock: systemClock, log, faults };
+  const operator = await connectOperator(env, "a live run");
+  return { ops: opsClient(operator.runTask), repo, clock: systemClock, log, faults: platformFaults(operator) };
 }
 
 const readFile = async (path: string) => {

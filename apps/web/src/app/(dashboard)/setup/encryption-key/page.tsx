@@ -31,12 +31,12 @@ export default async function EncryptionKeySetup() {
     >
       <h1 className="sr-only">Back up the encryption key</h1>
       <p className="text-pretty text-muted-foreground text-sm">
-        The factory seals provider credentials, the GitHub App&apos;s keys, repository secrets and the Slack and Linear connections with one key. Render generated it on the first deploy and keeps the only copy.
+        The factory seals provider credentials, the GitHub App&apos;s keys, repository secrets and the Slack and Linear connections with one key. You set it for the deployment, which may hold the only copy.
       </p>
       <ConnectionCard
         data-key-backup-card
         header={
-          <ConnectionHeader heading="h2" label={<span className="font-mono text-[13px]">FACTORY_ENCRYPTION_KEY</span>} mark="Key" tone={confirmedAt ? "on" : "partial"} status={confirmedAt ? <>Saved outside Render, confirmed <LocalTime iso={confirmedAt.toISOString()} /></> : "Only Render holds it"}>
+          <ConnectionHeader heading="h2" label={<span className="font-mono text-[13px]">FACTORY_ENCRYPTION_KEY</span>} mark="Key" tone={confirmedAt ? "on" : "partial"} status={confirmedAt ? <>Saved in a second place, confirmed <LocalTime iso={confirmedAt.toISOString()} /></> : "Only the deployment holds it"}>
             {confirmedAt ? null : <ConfirmKeyBackup />}
           </ConnectionHeader>
         }
@@ -44,11 +44,11 @@ export default async function EncryptionKeySetup() {
       >
         <ol className="flex list-decimal flex-col gap-1.5 ps-5 text-sm">
           <li>
-            In the Render Dashboard, open{" "}
-            <a className={link} href="https://dashboard.render.com/env-groups">
-              Environment Groups
-            </a>{" "}
-            and then the <code className="font-mono text-xs">factory-shared</code> group.
+            On{" "}
+            <a className={link} href="https://vercel.com/dashboard">
+              Vercel
+            </a>
+            , open the project, then Settings and Environment Variables.
           </li>
           <li>
             Reveal the <code className="font-mono text-xs">FACTORY_ENCRYPTION_KEY</code> value and copy it into your password manager.
@@ -56,7 +56,7 @@ export default async function EncryptionKeySetup() {
           <li>Come back here and press I&apos;ve saved it.</li>
         </ol>
         <p className="text-pretty text-sm">
-          Why it matters: if the group is deleted or the value is lost, nothing sealed can be opened again. You would reconnect every harness, recreate the GitHub App and enter every repository secret again.
+          Why it matters: if the project is deleted or the value is lost, nothing sealed can be opened again. You would reconnect every harness, recreate the GitHub App and enter every repository secret again.
         </p>
       </ConnectionCard>
     </Page>

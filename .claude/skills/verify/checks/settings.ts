@@ -1,24 +1,13 @@
-import { $ } from "bun";
-import { realpathSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
+import { rebuildCheck, rows, table } from "../scripts/db";
 import { composerPreset, type Dashboard, openDashboard } from "../scripts/drive";
 import { freshSeat, freshSettings } from "../scripts/fresh-state";
+import { joinHubot, MEMBER_EMAIL, OWNER_EMAIL, removeOnMembersPage } from "../scripts/people";
 
-const REPO_ROOT = join(import.meta.dir, "../../../..");
-const RUN_DIR = realpathSync(process.env.VERIFY_RUN_DIR ?? join(REPO_ROOT, ".verify/current"));
-const db = join(import.meta.dir, "../scripts/db.sh");
-const signInScript = join(import.meta.dir, "../scripts/sign-in.ts");
-const HUBOT_STATE = join(RUN_DIR, "hubot.json");
-
-const rows = async (query: string) => (await $`${db} rows ${query}`.text()).trim();
 const settingsRow = () => rows("select default_harness || '|' || coalesce(default_model, '-') || '|' || max_running || '|' || compute_usd_per_hour from settings");
 const settingsFacts = async () => Number(await rows("select count(*) from events where stream = 'settings:workspace'"));
-
-async function signIn(who: string, out: string, invite: string): Promise<{ ok: boolean; output: string }> {
-  const env = join(RUN_DIR, "env");
-  const result = await $`env -i HOME=${process.env.HOME ?? ""} PATH=${process.env.PATH ?? ""} sh -c ${'set -a; . "$0"; set +a; exec bun --no-env-file "$@"'} ${env} ${signInScript} ${out} ${who} ${invite}`.nothrow().quiet();
-  return { ok: result.exitCode === 0, output: `${result.stdout.toString()}${result.stderr.toString()}`.trim() };
-}
 
 /** Starts from a fresh /settings, so no earlier save's message is read as this one's. */
 async function save(owner: Dashboard, values: { harness?: string; model?: string; maxRunning?: string; rate?: string; noBrowserLimits?: boolean }): Promise<string> {
@@ -37,7 +26,7 @@ async function save(owner: Dashboard, values: { harness?: string; model?: string
   return outcome.innerText();
 }
 
-await Promise.all([freshSeat("hubot"), freshSettings()]);
+await Promise.all([freshSeat(MEMBER_EMAIL), freshSettings()]);
 const owner = await openDashboard("settings");
 const failures: string[] = [];
 const expect = (ok: boolean, what: string, fact: Record<string, unknown> = {}) => {
@@ -48,7 +37,7 @@ let member: Dashboard | undefined;
 try {
   const { page } = owner;
   const before = await settingsRow();
-  expect(before === "claude|-|3|0.158", "the check starts from the row up.sh's db:migrate seeds: 3 running jobs and the default rate", { before });
+  expect(before === "claude|-|3|0.158", "the check starts from the row up.ts's db:migrate seeds: 3 running jobs and the default rate", { before });
   const factsBefore = await settingsFacts();
 
   await page.goto("/");
@@ -68,7 +57,7 @@ try {
   const fact = await rows("select payload->'changes' from events where stream = 'settings:workspace' order by seq desc limit 1");
   expect((await settingsFacts()) === factsBefore + 1, "the save appended one settings.changed");
   expect(
-    Bun.deepEquals(JSON.parse(fact), { default_model: { from: null, to: "claude-sonnet-5-5" }, max_running: { from: 3, to: 2 } }),
+    isDeepStrictEqual(JSON.parse(fact), { default_model: { from: null, to: "claude-sonnet-5-5" }, max_running: { from: 3, to: 2 } }),
     "settings.changed names only the changed settings, as from and to",
     { fact },
   );
@@ -87,7 +76,7 @@ try {
   await owner.capture("03b-settings-rate-saved", "main");
   expect((await settingsRow()) === "claude|claude-sonnet-5-5|2|0.316", "the row holds the new rate", { row: await settingsRow() });
   const rateFact = await rows("select payload->'changes' from events where stream = 'settings:workspace' order by seq desc limit 1");
-  expect(Bun.deepEquals(JSON.parse(rateFact), { compute_usd_per_hour: { from: 0.158, to: 0.316 } }), "settings.changed names only the rate", { rateFact });
+  expect(isDeepStrictEqual(JSON.parse(rateFact), { compute_usd_per_hour: { from: 0.158, to: 0.316 } }), "settings.changed names only the rate", { rateFact });
   await page.goto("/spend");
   const estimate = await page.locator('[title*="while a sandbox is awake"]').first().getAttribute("title");
   expect(estimate?.includes("$0.316/h") === true, "/spend prices compute at the saved rate", { estimate });
@@ -103,17 +92,12 @@ try {
   await page.goto("/activity");
   const activity = page.getByRole("list", { name: "Activity" });
   const line = (await activity.innerText()).split("\n");
-  expect(line.some((row) => row.startsWith("octocat changed the settings")), "activity shows octocat changed the settings");
+  expect(line.some((row) => row.startsWith(`${OWNER_EMAIL} changed the settings`)), "activity shows the owner changed the settings");
   expect(line.some((row) => row.includes("Default model: Harness default → Sonnet 5.5; Max running jobs: 3 → 2")), "the activity row says what changed");
   expect(line.some((row) => row.includes("Compute rate: $0.158/h → $0.316/h")), "the rate change has its own activity row");
   await owner.capture("05-activity", "main");
 
-  await page.goto("/settings/members");
-  await page.getByRole("textbox", { name: "GitHub login" }).fill("hubot");
-  await page.getByRole("button", { name: "Invite", exact: true }).click();
-  const link = await page.getByTestId("invite-link").inputValue();
-  const joined = await signIn("hubot", HUBOT_STATE, new URL(link).pathname.split("/").at(-1) ?? "");
-  expect(joined.ok, "hubot joins as a member through an invite", { output: joined.output });
+  await joinHubot(owner);
 
   member = await openDashboard("settings-hubot", { as: "hubot" });
   await member.page.goto("/");
@@ -131,24 +115,19 @@ try {
   await save(owner, { model: "", maxRunning: "3", rate: "0,158" });
   expect((await settingsRow()) === "claude|-|3|0.158", "a rate typed with a decimal comma saves as the same price, and the check puts the defaults back", { row: await settingsRow() });
 
-  await page.goto("/settings/members");
-  const seat = page.getByRole("region", { name: "People with access" }).locator('li[data-login="hubot"]');
-  await seat.getByRole("button", { name: "Actions for hubot" }).click();
-  await page.getByRole("menuitem", { name: "Remove" }).click();
-  await page.getByRole("alertdialog").getByRole("button", { name: "Remove" }).click();
-  await page.getByRole("region", { name: "People with access" }).locator('li[data-login="hubot"][data-state="removed"]').waitFor();
+  await removeOnMembersPage(owner, MEMBER_EMAIL, "Remove");
 
-  const rebuild = await $`${db} rebuild-check`.nothrow().quiet();
-  await Bun.write(join(owner.evidence, "rebuild-check.txt"), `${rebuild.stdout}${rebuild.stderr}`);
-  expect(rebuild.exitCode === 0, "db.sh rebuild-check is clean");
-  await Bun.write(join(owner.evidence, "db-settings.txt"), await $`${db} sql ${"select * from settings"}`.text());
-  await Bun.write(join(owner.evidence, "db-settings-events.txt"), await $`${db} sql ${"select seq, stream, stream_version, type, idempotency_key, payload from events where stream = 'settings:workspace' order by seq"}`.text());
+  const rebuild = rebuildCheck();
+  writeFileSync(join(owner.evidence, "rebuild-check.txt"), rebuild.output);
+  expect(rebuild.exitCode === 0, "db.ts rebuild-check is clean");
+  writeFileSync(join(owner.evidence, "db-settings.txt"), await table("select * from settings"));
+  writeFileSync(join(owner.evidence, "db-settings-events.txt"), await table("select seq, stream, stream_version, type, idempotency_key, payload from events where stream = 'settings:workspace' order by seq"));
 
   if (failures.length) throw new Error(`failed:\n${failures.join("\n")}`);
   console.log(JSON.stringify({ ok: true, evidence: [owner.evidence, member.evidence] }));
 } finally {
   await member?.close();
   await owner.close();
-  await freshSeat("hubot");
+  await freshSeat(MEMBER_EMAIL);
   await freshSettings();
 }

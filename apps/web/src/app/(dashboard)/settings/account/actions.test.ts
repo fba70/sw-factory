@@ -1,4 +1,4 @@
-import { createDatabase, type Database, identitiesOf, linkIdentity, schema } from "@factory/db";
+import { createDatabase, type Database, gitHubAccountOf, identitiesOf, linkIdentity, schema } from "@factory/db";
 import { eq } from "drizzle-orm";
 import { migrate } from "@factory/db/migrate";
 import { describeDb, freshDatabase, linkRequestId, type TestDatabase } from "@factory/testing";
@@ -6,10 +6,11 @@ import { afterAll, beforeAll, beforeEach, expect, mockModule, test } from "@fact
 import { redirect } from "next/navigation";
 import type { LinkClient } from "../../../../identity-links/link-flow";
 import { linkProviders } from "../../../../identity-links/providers";
+import * as authModule from "../../../../auth";
 import * as services from "../../../../services";
 
 let signedIn = false;
-const deleted: { id: string }[] = [];
+const linking: unknown[] = [];
 let database: Database | undefined;
 let client: LinkClient | null = null;
 
@@ -17,7 +18,15 @@ mockModule(import.meta.resolve("../../../../principal"), ({
   requirePrincipal: async () => (signedIn ? { id: "user-1", sessionId: "session-1" } : redirect("/sign-in")),
 }));
 mockModule(import.meta.resolve("../../../../auth"), ({
-  auth: () => ({ api: { deletePasskey: async ({ body }: { body: { id: string } }) => void deleted.push(body) } }),
+  ...authModule,
+  auth: () => ({
+    api: {
+      linkSocialAccount: async ({ body }: { body: unknown }) => {
+        linking.push(body);
+        return { url: "https://github.com/login/oauth/authorize?state=s", redirect: true };
+      },
+    },
+  }),
 }));
 mockModule(import.meta.resolve("../../../../services"), ({
   ...services,
@@ -39,7 +48,7 @@ mockModule(import.meta.resolve("../../../../identity-links/deps"), ({
 mockModule(import.meta.resolve("next/headers"), ({ headers: async () => new Headers() }));
 mockModule(import.meta.resolve("next/cache"), ({ revalidatePath: () => {} }));
 
-const { disconnectIdentity, removePasskey, startLinking } = await import("./actions");
+const { connectGitHub, disconnectGitHub, disconnectIdentity, startLinking } = await import("./actions");
 
 const formOf = (fields: Record<string, string>) => {
   const form = new FormData();
@@ -55,19 +64,16 @@ const thrownBy = (run: Promise<unknown>) =>
 
 beforeEach(() => {
   signedIn = false;
-  deleted.length = 0;
+  linking.length = 0;
   client = null;
 });
 
-test("a signed-out request is sent to sign-in and removes nothing", async () => {
-  expect((await thrownBy(removePasskey(formOf({ id: "pk-1" }))))?.digest).toStartWith("NEXT_REDIRECT;replace;/sign-in;");
-  expect(deleted).toEqual([]);
-});
-
-test("a signed-in person removes the passkey they name", async () => {
+test("connecting GitHub sends a signed-in person to GitHub, and a signed-out one to sign-in", async () => {
+  expect((await thrownBy(connectGitHub()))?.digest).toStartWith("NEXT_REDIRECT;replace;/sign-in;");
+  expect(linking).toEqual([]);
   signedIn = true;
-  await removePasskey(formOf({ id: "pk-1" }));
-  expect(deleted).toEqual([{ id: "pk-1" }]);
+  expect((await thrownBy(connectGitHub()))?.digest).toContain(";https://github.com/login/oauth/authorize?state=s;");
+  expect(linking).toEqual([{ provider: "github", callbackURL: "/settings/account?github=connected", errorCallbackURL: "/settings/account?github=failed" }]);
 });
 
 describeDb("disconnecting a linked account", () => {
@@ -77,8 +83,8 @@ describeDb("disconnecting a linked account", () => {
     fresh = await freshDatabase({ setup: migrate });
     database = createDatabase(fresh.url, 2);
     await database.db.insert(schema.users).values([
-      { id: "user-1", name: "Octo", email: "octo@example.test", githubLogin: "octocat" },
-      { id: "user-2", name: "Mona", email: "mona@example.test", githubLogin: "monalisa" },
+      { id: "user-1", name: "Octo", email: "octo@example.test" },
+      { id: "user-2", name: "Mona", email: "mona@example.test" },
     ]);
     await linkIdentity(database.db, "user-1", { provider: "slack", externalId: "U1", workspaceId: "T1", displayName: "Octo" }, linkRequestId());
     await linkIdentity(database.db, "user-1", { provider: "linear", externalId: "lin-1", workspaceId: "org-1", displayName: "Octo" }, linkRequestId());
@@ -108,6 +114,38 @@ describeDb("disconnecting a linked account", () => {
     expect(await thrownBy(disconnectIdentity(formOf({ provider: "github", requestId: crypto.randomUUID() }))), "only Slack and Linear links exist").not.toBeNull();
     expect(await thrownBy(disconnectIdentity(formOf({ provider: "linear" }))), "a form with no request id unlinks nothing").not.toBeNull();
     expect(await providers("user-1")).toEqual(["linear"]);
+  });
+});
+
+describeDb("disconnecting GitHub", () => {
+  let fresh: TestDatabase;
+
+  beforeAll(async () => {
+    fresh = await freshDatabase({ setup: migrate });
+    database = createDatabase(fresh.url, 2);
+    await database.db.insert(schema.users).values([
+      { id: "user-1", name: "", email: "octo@example.test" },
+      { id: "user-2", name: "", email: "mona@example.test" },
+    ]);
+    await database.db.insert(schema.accounts).values([
+      { id: "acc-1", userId: "user-1", providerId: "github", accountId: "1", login: "octocat" },
+      { id: "acc-2", userId: "user-2", providerId: "github", accountId: "2", login: "monalisa" },
+    ]);
+  });
+  afterAll(async () => {
+    await database?.end();
+    database = undefined;
+    await fresh?.drop();
+  });
+
+  test("removes only the signed-in person's own account", async () => {
+    expect((await thrownBy(disconnectGitHub(formOf({ linkId: "acc-1" }))))?.digest).toStartWith("NEXT_REDIRECT;replace;/sign-in;");
+    signedIn = true;
+    await disconnectGitHub(formOf({ linkId: "acc-2" }));
+    expect(await gitHubAccountOf(database!.db, "user-2")).not.toBeNull();
+    expect(await gitHubAccountOf(database!.db, "user-1")).not.toBeNull();
+    await disconnectGitHub(formOf({ linkId: "acc-1" }));
+    expect(await gitHubAccountOf(database!.db, "user-1")).toBeNull();
   });
 });
 

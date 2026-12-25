@@ -18,7 +18,7 @@ Anyone signed in presses ⌘K (Ctrl+K off a Mac), or chooses `Search` under the 
 
 ## Driving it with Playwright
 
-Preconditions: baseline from the README, plus at least one job (`seed.sh` or `checks/new-job.ts`). `bun .claude/skills/verify/checks/palette.ts` runs every local sub-feature except Sign out and the member list, and captures light, dark and 390 px screenshots.
+Preconditions: baseline from the README, plus at least one job (`checks/setup.ts` files one, and later `seed.ts` or `checks/new-job.ts`). `node --import tsx .claude/skills/verify/checks/palette.ts` runs every local sub-feature except Sign out and the member list, and captures light, dark and 390 px screenshots.
 
 - **Open.** `page.keyboard.press("ControlOrMeta+k")`, or `getByRole("complementary", { name: "Sidebar" }).getByRole("button", { name: "Search" })`. Below `md`, open `Open navigation` first and use the `Search` button in that dialog.
 - **Palette.** `getByRole("dialog", { name: "Command palette" })` holds `getByRole("combobox", { name: "Search pages, jobs and actions" })`. Each result is an `option`. A job option's name is `<title>, <key>, <stage label>`, a settings section's is `Settings: <section>`, and the rest are their labels. Group labels carry `data-slot="command-group-label"`. No match shows `Nothing matches "<query>".`

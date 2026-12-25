@@ -7,7 +7,7 @@ import type { LogEvent } from "./read";
 import { HUMAN_TYPE_LIST } from "./schema";
 import { parseStream, SETTINGS_STREAM, type StreamKey } from "./streams";
 
-export type ActivitySubject = { kind: "job"; job: JobId; title: string | null } | { kind: "member"; login: string } | { kind: "settings" } | { kind: "repo"; repo: RepoFullName } | { kind: "account" } | { kind: "source"; source: ConnectedSource };
+export type ActivitySubject = { kind: "job"; job: JobId; title: string | null } | { kind: "member"; email: string } | { kind: "settings" } | { kind: "repo"; repo: RepoFullName } | { kind: "account" } | { kind: "source"; source: ConnectedSource };
 
 export type ActivityEntry = Activity & { subject: ActivitySubject };
 
@@ -48,7 +48,7 @@ async function newerPageStart(db: Queryable, before: number, limit: number): Pro
 }
 
 function subjectOf(key: StreamKey, job: JobId, title: string | null): ActivitySubject {
-  if (key.kind === "member") return { kind: "member", login: key.login };
+  if (key.kind === "member") return { kind: "member", email: key.email };
   if (key.kind === "settings") return { kind: "settings" };
   if (key.kind === "repo") return { kind: "repo", repo: key.repo };
   if (key.kind === "account") return { kind: "account" };

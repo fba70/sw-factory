@@ -58,7 +58,7 @@ const duplicateDetail = (duplicates: number, url: string) =>
 const unreachedDetail = (error: unknown) => linearUnreachedDetail(errorText(error));
 
 /**
- * Settles the saved key as connected or failed. An outage throws so Render retries the run, except on its last attempt,
+ * Settles the saved key as connected or failed. An outage throws so the platform retries the run, except on its last attempt,
  * which records the failure: a check nobody will retry must not read as Checking for good.
  */
 export async function connectLinear(deps: ConnectLinearDeps, input: ConnectLinearInput, attempt: TaskAttempt): Promise<ConnectLinearResult> {

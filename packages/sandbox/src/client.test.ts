@@ -101,8 +101,8 @@ test("getSnapshot is null only for a 404; other errors surface", async () => {
 
 test("a response that breaks the contract is refused at the boundary", async () => {
   const { api, client } = setup();
-  api.create = async () => ({ id: "not-a-sandbox", sandboxGroupId: "sbg-x", status: "running", networkPolicy: { type: "allow-all" } }) as never;
-  await expect(client.create({ groupId, name: "x", source: { kind: "base-image" }, networkPolicy: { type: "allow-all" } })).rejects.toThrow("expected sbx-");
+  api.create = async () => ({ id: "not a sandbox", sandboxGroupId: "sbg-x", status: "running", networkPolicy: { type: "allow-all" } }) as never;
+  await expect(client.create({ groupId, name: "x", source: { kind: "base-image" }, networkPolicy: { type: "allow-all" } })).rejects.toThrow("expected a sandbox id");
 });
 
 test("exec buffers both streams with the exit code, and execOrThrow throws ExecFailed with the output", async () => {

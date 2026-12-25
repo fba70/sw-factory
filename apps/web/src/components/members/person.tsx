@@ -3,13 +3,13 @@ import { LockIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { UserAvatar } from "@/components/user-avatar";
 
-/** One person as Account and Members show them: avatar, the login in the sans face, and one muted line under it. */
-export function Person({ login, note }: { login: string; note: ReactNode }) {
+/** One person as Account and Members show them: avatar, the address in the sans face, and one muted line under it. */
+export function Person({ email, note }: { email: string; note: ReactNode }) {
   return (
     <div className="flex min-w-0 flex-1 items-center gap-3">
-      <UserAvatar login={login} />
+      <UserAvatar name={email} />
       <div className="min-w-0">
-        <p className="truncate font-medium text-sm">{login}</p>
+        <p className="truncate font-medium text-sm">{email}</p>
         <p className="truncate text-muted-foreground text-xs">{note}</p>
       </div>
     </div>

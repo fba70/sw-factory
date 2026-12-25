@@ -1,17 +1,12 @@
-import { createDatabase } from "@factory/db";
-import { REQUIRED_APP_CONFIG } from "@factory/github";
 import { webhookRequest } from "@factory/testing";
-import { sql } from "drizzle-orm";
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { REQUIRED_APP_CONFIG } from "../../../../packages/github/src";
+import { rows } from "../scripts/db";
 import { openDashboard } from "../scripts/drive";
 import { serveFakeGitHub } from "../scripts/fake-github";
 
-const runDir = process.env.VERIFY_RUN_DIR ?? join(import.meta.dir, "../../../../.verify/current");
-const env = Object.fromEntries([...readFileSync(join(runDir, "env"), "utf8").matchAll(/^([A-Z_]+)=(.*)$/gm)].map((m) => [m[1]!, m[2]!]));
-const database = createDatabase(env.DATABASE_URL ?? "", 1);
 const githubDeliveries = async () =>
-  Number((await database.db.execute<{ count: number }>(sql`select count(*) as count from events where type = 'delivery.recorded' and stream like 'delivery:github:%'`)).rows[0]?.count);
+  Number(await rows("select count(*) from events where type = 'delivery.recorded' and stream like 'delivery:github:%'"));
 if ((await githubDeliveries()) !== 0) throw new Error("the webhook check needs a run with no GitHub delivery yet: run it before health.ts and repositories.ts");
 
 const served = await serveFakeGitHub({ "acme/web": { installation: 7 } });
@@ -61,5 +56,4 @@ try {
 } finally {
   await dashboard.close();
   await served.stop();
-  await database.end();
 }

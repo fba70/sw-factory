@@ -4,7 +4,7 @@ import type { StateFlow } from "./oauth-state";
 
 export const MANIFEST_STATE_FLOW: StateFlow = { context: "github-app-manifest", ttlMs: 60 * 60 * 1000 };
 
-export type ManifestOutcome = SavedGitHubApp | { kind: "refused"; reason: "bad_state" | "missing_code" | "code_rejected" | "wrong_owner" };
+export type ManifestOutcome = SavedGitHubApp | { kind: "refused"; reason: "bad_state" | "missing_code" | "code_rejected" | "no_account" | "wrong_owner" };
 
 export interface ManifestDeps {
   stored(): Promise<GitHubAppInfo | null>;
@@ -12,10 +12,11 @@ export interface ManifestDeps {
   save(app: Omit<GitHubAppInfo, "createdAt" | "firstDeliveryAt">, secrets: GitHubAppSecrets): Promise<SavedGitHubApp>;
 }
 
-export async function completeManifest(deps: ManifestDeps, input: { code: string | null; stateValid: boolean; owner: string }): Promise<ManifestOutcome> {
+export async function completeManifest(deps: ManifestDeps, input: { code: string | null; stateValid: boolean; /** The GitHub user the signed-in owner proved to be. */ gitHubId: number | null }): Promise<ManifestOutcome> {
   if (!input.stateValid) return { kind: "refused", reason: "bad_state" };
   const before = await deps.stored();
   if (before) return { kind: "already_stored", app: before };
+  if (input.gitHubId === null) return { kind: "refused", reason: "no_account" };
   if (!input.code) return { kind: "refused", reason: "missing_code" };
 
   let registration: AppRegistration;
@@ -26,7 +27,7 @@ export async function completeManifest(deps: ManifestDeps, input: { code: string
     const raced = await deps.stored();
     return raced ? { kind: "already_stored", app: raced } : { kind: "refused", reason: "code_rejected" };
   }
-  if (registration.owner.login.toLowerCase() !== input.owner.toLowerCase()) return { kind: "refused", reason: "wrong_owner" };
+  if (registration.owner.id !== input.gitHubId) return { kind: "refused", reason: "wrong_owner" };
   return deps.save(
     { appId: registration.id, slug: registration.slug, htmlUrl: registration.html_url, ownerLogin: registration.owner.login, clientId: registration.client_id },
     { clientSecret: registration.client_secret, webhookSecret: registration.webhook_secret, privateKey: registration.pem },

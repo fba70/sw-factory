@@ -1,10 +1,13 @@
-import { $ } from "bun";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { jobText, rebuildCheck, rows } from "../scripts/db";
 import { openDashboard } from "../scripts/drive";
+import { needsPipeline } from "../scripts/run";
+
+needsPipeline("spend");
 
 const TURN_BUDGET_MS = 600_000;
 const task = `verify spend ${new Date().toISOString()}`;
-const db = join(import.meta.dir, "../scripts/db.sh");
 const SPEND = /\$\d+\.\d+|[\d.]+[kM]? tokens|not metered/;
 const COMPUTE = /(?:<\$0\.01|~\$\d+\.\d+) compute/;
 const SERVER_COMPUTE = /(?:&lt;\$0\.01|~\$\d+\.\d+) compute/;
@@ -44,7 +47,7 @@ try {
   assert(pageTitle?.startsWith("Estimate:"), `the compute is labeled as an estimate: ${pageTitle}`);
   note({ step: "job page", endedRow: ended, header, estimateTitle: pageTitle });
 
-  const [input, output, cacheRead, cacheWrite] = (await $`${db} rows ${`select input_tokens, output_tokens, cache_read_tokens, cache_write_tokens from turns where job = '${job}' and n = 1`}`.text()).trim().split("|");
+  const [input, output, cacheRead, cacheWrite] = (await rows(`select input_tokens, output_tokens, cache_read_tokens, cache_write_tokens from turns where job = '${job}' and n = 1`)).split("|");
   note({ step: "turn row", input, output, cacheRead, cacheWrite });
   assert(input !== undefined && input !== "", "the turn row keeps the tokens the driver reported");
   assert(ended.includes("tokens") || ended.includes("$"), `a turn with stored tokens is not shown as not metered: ${ended}`);
@@ -64,10 +67,10 @@ try {
   note({ step: "board card", cardText, boardTitle, pageTitle, drift });
   assert(drift >= 0 && drift < 30, `the board and the job page agree on the awake time within the seconds between reads: ${boardTitle} vs ${pageTitle}`);
 
-  const rebuild = await $`${db} rebuild-check`.nothrow();
+  const rebuild = rebuildCheck();
   note({ step: "rebuild-check", exitCode: rebuild.exitCode });
-  assert(rebuild.exitCode === 0, `projections equal a replay:\n${rebuild.stdout}`);
-  await Bun.write(join(dashboard.evidence, "db-job.txt"), await $`${db} job ${job}`.text());
+  assert(rebuild.exitCode === 0, `projections equal a replay:\n${rebuild.output}`);
+  writeFileSync(join(dashboard.evidence, "db-job.txt"), await jobText(job));
   console.log(JSON.stringify({ ok: true, job, evidence: dashboard.evidence }));
 } finally {
   await dashboard.close();

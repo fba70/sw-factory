@@ -1,17 +1,8 @@
 import { actorOf } from "@factory/core";
-import { createDatabase, saveSourceConnection, schema, sealingKeysFrom } from "@factory/db";
+import { createDatabase, saveSourceConnection, sealingKeysFrom } from "@factory/db";
 import { FakeIdentityProvider } from "@factory/testing";
-import { eq } from "drizzle-orm";
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
-
-const REPO_ROOT = join(import.meta.dir, "../../../..");
-
-function runEnv(): Record<string, string> {
-  const file = join(process.env.VERIFY_RUN_DIR ?? join(REPO_ROOT, ".verify/current"), "env");
-  if (!existsSync(file)) throw new Error(`no run env at ${file}. Start one with .claude/skills/verify/scripts/up.sh`);
-  return Object.fromEntries([...readFileSync(file, "utf8").matchAll(/^([A-Z_]+)=(.*)$/gm)].map((m) => [m[1]!, m[2]!]));
-}
+import { ownerId } from "./fresh-state";
+import { runEnv, serveOn } from "./run";
 
 export const SLACK_TEAM = "T0VERIFY";
 export const LINEAR_ORG = "org-verify";
@@ -29,22 +20,18 @@ export interface ServedIdentity {
  */
 export async function serveFakeIdentity(): Promise<ServedIdentity> {
   const base = runEnv().FACTORY_LOCAL_IDENTITY_URL;
-  if (!base) throw new Error("the run has no FACTORY_LOCAL_IDENTITY_URL; restart it with this checkout's up.sh");
+  if (!base) throw new Error("the run has no FACTORY_LOCAL_IDENTITY_URL; restart it with this checkout's up.ts");
   const fake = new FakeIdentityProvider();
   for (const [clientId, secret] of Object.values(CLIENTS)) fake.addClient(clientId, secret);
-  const server = Bun.serve({
-    hostname: "127.0.0.1",
-    port: Number(new URL(base).port),
-    async fetch(request) {
-      const local = new URL(request.url);
-      const [, host, ...rest] = local.pathname.split("/");
-      const real = `https://${host}/${rest.join("/")}${local.search}`;
-      if (request.method === "GET" && real.includes("/authorize")) return Response.redirect(fake.authorize(real).href, 302);
-      const body = await request.text();
-      return fake.fetch(real, { method: request.method, headers: request.headers, ...(body ? { body } : {}) });
-    },
+  const server = await serveOn(Number(new URL(base).port), async (request) => {
+    const local = new URL(request.url);
+    const [, host, ...rest] = local.pathname.split("/");
+    const real = `https://${host}/${rest.join("/")}${local.search}`;
+    if (request.method === "GET" && real.includes("/authorize")) return Response.redirect(fake.authorize(real).href, 302);
+    const body = await request.text();
+    return fake.fetch(real, { method: request.method, headers: request.headers, ...(body ? { body } : {}) });
   });
-  return { fake, stop: () => server.stop(true) };
+  return { fake, stop: server.stop };
 }
 
 /**
@@ -57,8 +44,7 @@ export async function seedConnection(source: "slack" | "linear", { oauth, worksp
   const keys = sealingKeysFrom(env);
   const [clientId, clientSecret] = oauth ? CLIENTS[source] : [null, null];
   try {
-    const [owner] = await database.db.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.githubLogin, "octocat"));
-    const by = actorOf(owner?.id ?? "verify");
+    const by = actorOf(await ownerId(database));
     if (source === "slack") {
       const config = { teamId: workspaceId ?? SLACK_TEAM, teamName: "Verify", botUserId: "B0VERIFY", oauthClientId: clientId, notify: { kind: "owner_dm" as const } };
       await saveSourceConnection(database.db, keys, "slack", { config, inbound: { signingSecret: "verify-signing", oauthClientSecret: clientSecret }, outbound: { botToken: "xoxb-verify" }, state: "connected" }, by);

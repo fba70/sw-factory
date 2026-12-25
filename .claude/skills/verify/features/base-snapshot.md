@@ -5,8 +5,8 @@ The Snapshots detail on `/health` shows the owner a one-line `Base sandbox snaps
 ## Sub-features
 
 - `base-card` shows the state as the row's `data-base-snapshot` attribute, with a decorative sweeping glyph bar beside the `Building` badge, (on the `Base sandbox snapshot` region) (`not_started`, `building`, `failed`, `exhausted`, `ready`) and as a badge with a short time or retry line. A failed build's error shows in a block under the row. Local, with seeded rows.
-- `base-again` starts `buildBaseSnapshot` from the `Build again` button when reconcile stopped retrying. Local only for the refusal path: the local workflows server lacks the task, so the page reads `The build could not start. Try again.`. The started path is Render only.
-- `base-reconcile` starts the build from the minute tick. Render only, because the local workflows server does not register `reconcile` or `buildBaseSnapshot`.
+- `base-again` starts `buildBaseSnapshot` from the `Build again` button when reconcile stopped retrying. Local only for the refusal path: the local workflows server lacks the task, so the page reads `The build could not start. Try again.`. The started path is Deployed only.
+- `base-reconcile` starts the build from the minute tick. Deployed only, because the local workflows server does not register `reconcile` or `buildBaseSnapshot`.
 
 ## How to get to it (user POV)
 
@@ -20,7 +20,7 @@ Preconditions:
 - The local factory seeds a `ready` row the first time any task runs, so drive the card before you start a job, or delete the rows first.
 
 - **Not started.** With an empty `base_snapshots` table, open `/health`. The card reads `Not started`.
-- **Other states.** Insert rows with `createDatabase(DATABASE_URL)` and `schema.baseSnapshots` from a script under `.verify/current/`, because `db.sh` is read-only. A `building` row needs `lease_owner` and `heartbeat_at`, a `failed` row needs `error` and `finished_at`, and a `ready` row needs `snapshot_id` and `finished_at`. Reload `/health` after each insert and read `[data-base-snapshot]`.
+- **Other states.** Insert rows with `createDatabase(DATABASE_URL)` and `schema.baseSnapshots` from a script under `.verify/current/`, because `db.ts` is read-only. A `building` row needs `lease_owner` and `heartbeat_at`, a `failed` row needs `error` and `finished_at`, and a `ready` row needs `snapshot_id` and `finished_at`. Reload `/health` after each insert and read `[data-base-snapshot]`.
 - **Build again.** With 3 `failed` rows for one hash and group, click the `Build again` button. While the start is on its way the button reads `Starting…`, is disabled and has `aria-busy`, so a second click sends nothing. The URL becomes `/health?base=not_started` locally, the page opens on Snapshots with `The build could not start. Try again.` on screen, and `logs/workflows.log` shows `Task Not found: local/buildBaseSnapshot`.
 
 ## Gotchas

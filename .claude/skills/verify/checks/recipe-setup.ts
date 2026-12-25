@@ -1,15 +1,18 @@
 import { parseRecipe, RECIPE_PATH } from "@factory/core";
 import { recipeHashOf } from "@factory/db";
-import { $ } from "bun";
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import type { Locator, Page } from "playwright";
+import { jobText, rebuildCheck, repeatedVersions, rows } from "../scripts/db";
 import { openDashboard, repoPill, reposPath } from "../scripts/drive";
 import { serveFakeGitHub } from "../scripts/fake-github";
+import { needsPipeline, runEnv } from "../scripts/run";
+
+needsPipeline("recipe-setup");
 
 const TURN_BUDGET_MS = 600_000;
-const db = join(import.meta.dir, "../scripts/db.sh");
 const suffix = randomUUID().slice(0, 6);
 const MARKER = "setup-marker.txt";
 
@@ -25,15 +28,9 @@ const shortOf = (recipe: object) => {
   return recipeHashOf(parsed.recipe).slice(0, 12);
 };
 
-const rows = async (query: string) => (await $`${db} rows ${query}`.text()).trim();
 const check = (ok: boolean, message: string) => {
   if (!ok) throw new Error(message);
 };
-
-function runEnv(): Record<string, string> {
-  const file = join(process.env.VERIFY_RUN_DIR ?? join(import.meta.dir, "../../../../.verify/current"), "env");
-  return Object.fromEntries([...readFileSync(file, "utf8").matchAll(/^([A-Z_]+)=(.*)$/gm)].map((m) => [m[1]!, m[2]!]));
-}
 
 async function reloadUntil(page: Page, path: string, target: Locator, what: string, timeoutMs = 60_000) {
   const deadline = Date.now() + timeoutMs;
@@ -41,7 +38,7 @@ async function reloadUntil(page: Page, path: string, target: Locator, what: stri
     await page.goto(path);
     if (await target.isVisible()) return;
     if (Date.now() > deadline) throw new Error(`${path} never showed ${what}`);
-    await Bun.sleep(1_000);
+    await sleep(1_000);
   }
 }
 
@@ -70,8 +67,8 @@ async function startJob(repo: string, task: string): Promise<string> {
 }
 
 async function proveLog(job: string, name: string) {
-  await Bun.write(join(dashboard.evidence, `db-job-${name}.txt`), await $`${db} job ${job}`.text());
-  const repeats = (await $`${db} cursors ${job}`.text()).trim();
+  writeFileSync(join(dashboard.evidence, `db-job-${name}.txt`), await jobText(job));
+  const repeats = await repeatedVersions(job);
   check(repeats === "", `stream versions repeat for ${job}:\n${repeats}`);
 }
 
@@ -128,8 +125,8 @@ try {
   await capture("05-inbox-failed-setup", "main");
   note({ step: "the Inbox names the failed setup" });
 
-  const rebuild = await $`${db} rebuild-check`.nothrow().quiet();
-  await Bun.write(join(dashboard.evidence, "rebuild-check.txt"), rebuild.stdout.toString() + rebuild.stderr.toString());
+  const rebuild = rebuildCheck();
+  writeFileSync(join(dashboard.evidence, "rebuild-check.txt"), rebuild.output);
   check(rebuild.exitCode === 0, `rebuild-check exited ${rebuild.exitCode}`);
   note({ step: "projections equal a replay", rebuildExit: rebuild.exitCode });
 

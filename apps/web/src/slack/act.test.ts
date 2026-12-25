@@ -48,16 +48,16 @@ describeDb("acting on slack notifications", () => {
     slack = new FakeSlack();
     await seedRepo(pg.db, REPO);
     await pg.db.insert(schema.users).values([
-      { id: "owner1", name: "Octo Cat", email: "octocat@example.test", githubLogin: "octocat" },
-      { id: "mona1", name: "Mona", email: "mona@example.test", githubLogin: "monalisa" },
+      { id: "owner1", name: "Octo Cat", email: "octocat@example.test" },
+      { id: "mona1", name: "Mona", email: "mona@example.test" },
     ]);
     await pg.db.insert(schema.accounts).values([
       { id: "acc-owner", userId: "owner1", providerId: "github", accountId: "583231" },
       { id: "acc-mona", userId: "mona1", providerId: "github", accountId: "583999" },
     ]);
-    await pg.db.insert(schema.ownerBinding).values({ githubId: "583231", githubLogin: "octocat" });
-    await inviteMember(pg.db, { login: "monalisa", by: actorOf("owner1"), requestId: randomUUID(), ownerLogin: "octocat", now: new Date() });
-    await joinMember(pg.db, { login: "monalisa", githubId: "583999", githubLogin: "monalisa", atVersion: 1 });
+    await pg.db.insert(schema.ownerBinding).values({ userId: "owner1", email: "octocat@example.test" });
+    await inviteMember(pg.db, { email: "mona@example.test", by: actorOf("owner1"), requestId: randomUUID(), ownerEmail: "octocat@example.test", now: new Date() });
+    await joinMember(pg.db, { email: "mona@example.test", userId: "mona1", atVersion: 1 });
     await linkIdentity(pg.db, "owner1", { provider: "slack", externalId: OWNER, workspaceId: slack.team.id, displayName: "Octo Cat" }, linkRequestId());
     await linkIdentity(pg.db, "mona1", { provider: "slack", externalId: MONA, workspaceId: slack.team.id, displayName: "Mona" }, linkRequestId());
     const config = { teamId: slack.team.id, teamName: slack.team.name, botUserId: slack.botUserId, oauthClientId: null, notify: { kind: "owner_dm" as const } };
@@ -114,7 +114,7 @@ describeDb("acting on slack notifications", () => {
     const second = await press(MONA, rowId, "answer", { option: 1 });
     expect([...(await recorded(first.requestId)), ...(await recorded(second.requestId))]).toEqual(["answer.recorded by user:mona1"]);
     expect(first.reply).toMatchObject({ replace_original: true });
-    expect(JSON.stringify(first.reply)).toContain("Answered by @monalisa");
+    expect(JSON.stringify(first.reply)).toContain("Answered by mona@example.test");
     expect(JSON.stringify(first.reply), "the pending message has no buttons left").not.toContain("inbox:");
     expect(first.tasks.keys.filter((k) => k.startsWith("slackSync:"))).toHaveLength(1);
   });
@@ -177,7 +177,7 @@ describeDb("acting on slack notifications", () => {
     const { rowId } = await question();
     const stranger = await press("U0STRANGER", rowId, "answer", { option: 0 });
     expect(JSON.stringify(stranger.reply)).toContain("Link your account");
-    await removeMember(pg.db, { login: "monalisa", by: actorOf("owner1"), requestId: randomUUID(), now: new Date() });
+    await removeMember(pg.db, { email: "mona@example.test", by: actorOf("owner1"), requestId: randomUUID(), now: new Date() });
     const removed = await press(MONA, rowId, "answer", { option: 0 });
     expect(JSON.stringify(removed.reply)).toContain("Link your account");
     expect([...(await recorded(stranger.requestId)), ...(await recorded(removed.requestId))]).toEqual([]);
@@ -234,7 +234,7 @@ describeDb("acting on slack notifications", () => {
     const { reply } = await press(OWNER, rowId, "request_changes", { text: "Rename the flag" }, triggerId(), editedMeanwhile);
     expect(reply).toMatchObject({ replace_original: true });
     expect(JSON.stringify(reply), "the controls are back").toContain("inbox:");
-    expect(JSON.stringify(reply)).not.toContain("@octocat");
+    expect(JSON.stringify(reply)).not.toContain("octocat@example.test");
   });
 
   test("a press while the message is still being posted records nothing and asks to press again", async () => {

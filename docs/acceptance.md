@@ -248,20 +248,20 @@ This item is a timed, manual run by the owner, because it starts from a Render a
 
 1. Use a Render account that has never held this factory, and a GitHub account you control.
 2. Create a Render API key in Render account settings.
-3. Create a GitHub OAuth app with Homepage URL `https://example.com` and callback URL `https://example.com/api/auth/callback/github`. Copy its client ID and generate a client secret.
+3. Create a GitHub OAuth app with Homepage URL `https://example.com` and callback URL `https://example.com/api/auth/callback/github`. Copy its client ID and generate a client secret. Create a Nylas API key, and check that the sending domain is verified in Nylas.
 4. Have an Anthropic API key ready, or a credential for another harness.
 5. Have a test repo on that GitHub account with a pull request CI check.
 
 **Timed run.** Start a stopwatch at step 6. Each step records a time when it says so.
 
 6. Open the README on GitHub and click **Deploy to Render**. Record T0.
-7. Check that Render asks for exactly five values, once each: `RENDER_API_KEY`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `FACTORY_OWNER_GITHUB_LOGIN` and `ANTHROPIC_API_KEY`. No field asks for a URL or a repo.
+7. Check that Render asks for exactly seven values, once each: `RENDER_API_KEY`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `FACTORY_OWNER_EMAIL`, `NYLAS_API_KEY`, `EMAIL_FROM` and `ANTHROPIC_API_KEY`. No field asks for a URL or a repo.
 8. Click **Deploy Blueprint**. Check that Render creates `factory-db`, `factory-web`, `factory-workflows` and `factory-reconcile`, and no Key Value instance.
-9. When `factory-web` is **Live**, record T1 and copy its URL.
+9. When `factory-web` has its URL, copy it, and add `BETTER_AUTH_URL` with that URL to the service's environment. The dashboard does not start without it. When `factory-web` is **Live**, record T1.
 10. Open `factory-workflows`, then **Environment**. Check that `RENDER_API_KEY` comes from `factory-web` and that you typed nothing there.
 11. On GitHub, set the OAuth app's Homepage URL to the dashboard URL and its callback URL to `<URL>/api/auth/callback/github`.
-12. Open the dashboard URL and sign in with GitHub as the owner. Record T2.
-13. Open **Setup** in the header and follow it. On **GitHub App**, create the App and install it on the test repo. The **Webhook** card turns from **Waiting for the first delivery** to **Working** once GitHub's first delivery arrives. If it never does, check **Active** in the App's settings and click **Reset webhook**, then read the `factory-workflows` logs.
+12. Open the dashboard URL and sign in as the owner with the code mailed to `FACTORY_OWNER_EMAIL`. Record T2.
+13. Open **Setup** in the header and follow it, starting with **Connect your GitHub account**. On **GitHub App**, create the App and install it on the test repo. The **Webhook** card turns from **Waiting for the first delivery** to **Working** once GitHub's first delivery arrives. If it never does, check **Active** in the App's settings and click **Reset webhook**, then read the `factory-workflows` logs.
 14. On **Health**, check that the **Base sandbox snapshot** row leaves **Not started** within about 2 minutes of the first deploy and reaches **Ready**. Record T3.
 15. Open **Repositories** and click **Add** next to the test repo. The factory reads the repo. If it has no recipe, the factory files an onboarding job that writes one.
 16. File a job for the test repo with the form on the dashboard home. When its timeline shows the first live agent event, record T4.
@@ -280,5 +280,6 @@ This item is a timed, manual run by the owner, because it starts from a Render a
 - [ ] The factory repo is public, so the Deploy button works.
 - [ ] A fresh Render account, a GitHub account, and a test repo with CI are ready.
 - [ ] The OAuth app exists with placeholder URLs.
+- [ ] The Nylas API key and a verified sending domain are ready.
 - [ ] A stopwatch runs from step 6.
 - [ ] T0 to T4 and the pass criteria are written down with the date and the factory commit.

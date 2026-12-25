@@ -1,5 +1,5 @@
 // Adapted from render-examples/software-factory (MIT, © 2026 Render Services, Inc.), app/db/projections.ts@21ce196
-import { foldReactorFailure, agentQuestionId, supersededHead, type AttemptNumber, attemptOfMergeId, canTurnTransition, endsHold, mergeEffectId, type LoopRounds, NO_ROUNDS, factoryQuestionId, JobId, OUTCOMES, reportPlace, sourceOf, summarize, TurnId, type TurnState } from "@factory/core";
+import { foldReactorFailure, agentQuestionId, supersededHead, type AttemptNumber, attemptOfMergeId, canTurnTransition, endsHold, mergeEffectId, type LoopRounds, NO_ROUNDS, factoryQuestionId, JobId, OUTCOMES, parseActor, reportPlace, sourceOf, summarize, TurnId, type TurnState } from "@factory/core";
 import {
   agentUsage,
   driverFinished,
@@ -409,18 +409,16 @@ const mergesProjection: Projection = {
 const membersProjection: Projection = {
   table: "members",
   async apply(tx, event) {
-    const update = async (login: string, values: Partial<typeof members.$inferInsert>) => {
-      const updated = await tx.update(members).set({ ...values, version: event.streamVersion }).where(eq(members.login, login)).returning({ login: members.login });
-      if (updated.length === 0) throw new ProjectionError(`${event.type} on ${event.stream} names a login that was never invited`);
+    const update = async (email: string, values: Partial<typeof members.$inferInsert>) => {
+      const updated = await tx.update(members).set({ ...values, version: event.streamVersion }).where(eq(members.email, email)).returning({ email: members.email });
+      if (updated.length === 0) throw new ProjectionError(`${event.type} on ${event.stream} names an address that was never invited`);
     };
     switch (event.type) {
       case memberInvited.type: {
-        const { login, token_hash, expires_at, by } = memberInvited.payload.parse(event.payload);
+        const { email, expires_at, by } = memberInvited.payload.parse(event.payload);
         const invited = {
           state: "invited" as const,
-          githubId: null,
-          githubLogin: null,
-          tokenHash: token_hash,
+          userId: null,
           expiresAt: new Date(expires_at),
           invitedBy: by,
           invitedAt: event.createdAt,
@@ -428,15 +426,17 @@ const membersProjection: Projection = {
           removedAt: null,
           version: event.streamVersion,
         };
-        await tx.insert(members).values({ login, ...invited }).onConflictDoUpdate({ target: members.login, set: invited });
+        await tx.insert(members).values({ email, ...invited }).onConflictDoUpdate({ target: members.email, set: invited });
         return;
       }
       case memberJoined.type: {
-        const { login, github_id, github_login } = memberJoined.payload.parse(event.payload);
-        return update(login, { state: "active", githubId: github_id, githubLogin: github_login, tokenHash: null, expiresAt: null, joinedAt: event.createdAt });
+        const { email, by } = memberJoined.payload.parse(event.payload);
+        const user = parseActor(by);
+        if (user.kind !== "user") throw new ProjectionError(`${event.type} on ${event.stream} names no user`);
+        return update(email, { state: "active", userId: user.id, expiresAt: null, joinedAt: event.createdAt });
       }
       case memberRemoved.type:
-        return update(memberRemoved.payload.parse(event.payload).login, { state: "removed", tokenHash: null, expiresAt: null, removedAt: event.createdAt });
+        return update(memberRemoved.payload.parse(event.payload).email, { state: "removed", expiresAt: null, removedAt: event.createdAt });
     }
   },
 };
@@ -480,7 +480,7 @@ export interface RebuildCheck {
   tables: { table: string; rows: number; differing: Record<string, string[]> }[];
 }
 
-const KEYED = { jobs: "id", attempts: "job, n", turns: "id", members: "login" } as const;
+const KEYED = { jobs: "id", attempts: "job, n", turns: "id", members: "email" } as const;
 
 /**
  * db:rebuild without touching a stored table: the replay writes temporary tables that shadow the projections for this one
@@ -495,7 +495,13 @@ export function checkRebuild(db: Db): Promise<RebuildCheck> {
         return new Map(rows.map((r) => [r.key, r.row]));
       };
       const tables = Object.keys(KEYED) as (keyof typeof KEYED)[];
-      const stored = await Promise.all(tables.map((table) => rowsOf("public", table)));
+      // One connection runs one query at a time.
+      const allRowsOf = async (schema: "public" | "pg_temp") => {
+        const all: Awaited<ReturnType<typeof rowsOf>>[] = [];
+        for (const table of tables) all.push(await rowsOf(schema, table));
+        return all;
+      };
+      const stored = await allRowsOf("public");
       for (const table of tablesOf(PROJECTIONS)) await tx.execute(sql.raw(`create temp table "${table}" (like public."${table}" including all) on commit drop`));
       // The replay names tables unqualified, so a role or database search_path listing public first would replay into production.
       await tx.execute(sql`set local search_path = pg_temp, public`);
@@ -504,7 +510,7 @@ export function checkRebuild(db: Db): Promise<RebuildCheck> {
         if (!rows[0]?.schema.startsWith("pg_temp")) throw new Error(`checkRebuild: ${table} resolves to ${rows[0]?.schema ?? "nothing"}, not a temporary table`);
       }
       const replayed = await replay(tx, PROJECTIONS);
-      const rebuilt = await Promise.all(tables.map((table) => rowsOf("pg_temp", table)));
+      const rebuilt = await allRowsOf("pg_temp");
       return {
         replayed,
         tables: tables.map((table, i) => ({ table, rows: stored[i]!.size, differing: differingColumns(stored[i]!, rebuilt[i]!) })),

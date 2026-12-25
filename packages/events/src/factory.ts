@@ -1,5 +1,5 @@
 // Adapted from render-examples/software-factory (MIT, © 2026 Render Services, Inc.), app/events/catalog.ts@21ce196
-import { ActorId, ComputeRate, CONNECTED_SOURCES, CREDENTIAL_SOURCES, GITHUB_LOGIN, HARNESS_FROM, HARNESS_IDS, MaxRunning, WATCH_DETAIL_MAX, WATCH_ENDS, ANSWER_TEXT_MAX, AttemptNumber, COMMAND_LIMITS, CommandId, ItemKey, NOTE_MAX, RetryRecord, REACTOR_LIMITS, AUTONOMY_LEVELS, DECISION_OUTCOMES, Effect, EffectId, EffectResult, MERGE_METHODS, MERGE_TRIGGERS, CONTROL_KINDS, PrSnapshot, ControlId, JobId, MESSAGE_TEXT_MAX, QuestionId, RepoFullName, SandboxId, SnapshotId, Stage, StoredCause, TURN_KINDS, TurnCause, TurnId, TurnKind, TurnOutcome, turnPrompt, RecipeHash, SecretName, SETUP_EXCERPT_MAX, evidenceShape, checksError, SCREENSHOT_CAPTION_MAX, SCREENSHOT_LIMITS, SCREENSHOT_REF_PREFIX, SCREENSHOT_REJECTIONS, ScreenshotName } from "@factory/core";
+import { ActorId, ComputeRate, CONNECTED_SOURCES, CREDENTIAL_SOURCES, EMAIL, HARNESS_FROM, HARNESS_IDS, MaxRunning, WATCH_DETAIL_MAX, WATCH_ENDS, ANSWER_TEXT_MAX, AttemptNumber, COMMAND_LIMITS, CommandId, ItemKey, NOTE_MAX, RetryRecord, REACTOR_LIMITS, AUTONOMY_LEVELS, DECISION_OUTCOMES, Effect, EffectId, EffectResult, MERGE_METHODS, MERGE_TRIGGERS, CONTROL_KINDS, PrSnapshot, ControlId, JobId, MESSAGE_TEXT_MAX, QuestionId, RepoFullName, SandboxId, SnapshotId, Stage, StoredCause, TURN_KINDS, TurnCause, TurnId, TurnKind, TurnOutcome, turnPrompt, RecipeHash, SecretName, SETUP_EXCERPT_MAX, evidenceShape, checksError, SCREENSHOT_CAPTION_MAX, SCREENSHOT_LIMITS, SCREENSHOT_REF_PREFIX, SCREENSHOT_REJECTIONS, ScreenshotName } from "@factory/core";
 import { z } from "zod";
 import { defineEvent } from "./define";
 import { ID_MAX, MODEL_MAX, TEXT_MAX, TITLE_MAX } from "./limits";
@@ -499,22 +499,21 @@ export const commandOutput = defineEvent(
   z.strictObject({ id: CommandId, seq: count, stream: z.enum(["out", "err"]), text: z.string().max(COMMAND_LIMITS.chunkBytes) }),
 );
 
-const seatLogin = z.string().regex(GITHUB_LOGIN, "expected a lowercase GitHub login");
-const tokenHash = z.string().regex(/^[0-9a-f]{64}$/, "expected a sha256 hex digest");
+const seatEmail = z.string().max(200).regex(EMAIL, "expected a lowercase email address");
 
-/** The owner invites a GitHub login, on `member:<login>`. A re-invite appends another, which replaces the token. Key `member.invited:<login>:<request_id>`. */
+/** The owner invites an email address, on `member:<email>`. A re-invite appends another, which replaces the expiry. Key `member.invited:<email>:<request_id>`. */
 export const memberInvited = defineEvent(
   "member",
   "member.invited",
-  1,
-  z.strictObject({ login: seatLogin, token_hash: tokenHash, expires_at: z.iso.datetime(), by: ActorId, request_id: z.uuid() }),
+  2,
+  z.strictObject({ email: seatEmail, expires_at: z.iso.datetime(), by: ActorId, request_id: z.uuid() }),
 );
 
-/** The invited login signed in through its link. No user exists yet when it is recorded, so it names the GitHub account instead of a `by`. Key `member.joined:<login>@<version>:<github_id>`. */
-export const memberJoined = defineEvent("member", "member.joined", 1, z.strictObject({ login: seatLogin, github_id: id, github_login: name }));
+/** The invited address signed in, as the user `by`. Key `member.joined:<email>@<version>:<by>`. */
+export const memberJoined = defineEvent("member", "member.joined", 2, z.strictObject({ email: seatEmail, by: ActorId }));
 
-/** The owner revokes an invite (`was: "invited"`) or removes a member (`was: "member"`). Key `member.removed:<login>:<request_id>`. */
-export const memberRemoved = defineEvent("member", "member.removed", 1, z.strictObject({ login: seatLogin, by: ActorId, request_id: z.uuid(), was: z.enum(["invited", "member"]) }));
+/** The owner revokes an invite (`was: "invited"`) or removes a member (`was: "member"`). Key `member.removed:<email>:<request_id>`. */
+export const memberRemoved = defineEvent("member", "member.removed", 2, z.strictObject({ email: seatEmail, by: ActorId, request_id: z.uuid(), was: z.enum(["invited", "member"]) }));
 
 const change = <T extends z.ZodType>(value: T) => z.strictObject({ from: value, to: value }).optional();
 

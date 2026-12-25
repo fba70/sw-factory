@@ -5,7 +5,7 @@ The owner connects a Slack app on `/setup/slack`: the page shows the app manifes
 ## Sub-features
 
 - `slack-checklist` lists `Connect Slack` as the last setup step under `Optional` (`data-optional`), not counted in the steps left, and marks it done once the connection is `connected`. Local.
-- `slack-saved-activity` records `Connect Slack` as one `source.saved` on `source:slack`, which names no credential, and `/activity` lists `octocat saved the connection to Slack`. Local.
+- `slack-saved-activity` records `Connect Slack` as one `source.saved` on `source:slack`, which names no credential, and `/activity` lists `octocat@example.com saved the connection to Slack`. Local.
 - `slack-manifest` shows the manifest in `[data-manifest]` with `/api/slack/commands`, `/api/slack/interactions` and `/account/link/slack/callback` under this factory's base URL, with a `Copy the manifest` button and `Download the manifest`. The app is named `Marshal Factory`. Local.
 - `slack-save` saves the four credentials sealed with state `connecting` and starts `connectSlack`. Local for the save. `connectSlack` is not registered locally (the form says `Saved, but the check could not reach Render`, and the row turns `failed` with `The check did not start…` so the page never reads Checking for good), so the check runs it in-process against the saved row with `FakeSlack`. A save with several bad fields names each under its field in one submit.
 - `slack-connected` shows `[data-slack-state="connected"]` and the workspace name. Local.
@@ -26,15 +26,15 @@ The owner connects a Slack app on `/setup/slack`: the page shows the app manifes
 
 ## Driving it with Playwright
 
-Preconditions: the baseline, on a run where Slack is not yet connected. `bun .claude/skills/verify/checks/slack.ts` runs every local sub-feature and writes `composer.json` and `link-prompt.json` (the Block Kit replies) to its evidence folder.
+Preconditions: the baseline, on a run where Slack is not yet connected. `node --import tsx .claude/skills/verify/checks/slack.ts` runs every local sub-feature and writes `composer.json` and `link-prompt.json` (the Block Kit replies) to its evidence folder.
 
 - `page.locator('li[data-step="slack"]')` is the checklist row; read its `data-state`.
 - `page.getByLabel("Bot User OAuth Token")` and the other labels fill the form. `getByRole("button", { name: "Connect Slack" })` submits; read the `[role=status]:not(svg)` inside `getByRole("form", { name: "Slack credentials" })`. The destination form is `Slack notifications`.
 - `page.locator("[data-slack-state]")` holds the connection state.
 - Signed requests come from `FakeSlack` (`packages/testing/src/slack.ts`), built with the run's `VERIFY_BASE_URL` as origin and posted with `fetch`, no cookie.
-- `db.sh rows "select state, config from source_connections"` shows the row; `inbound` and `outbound` are sealed.
+- `db.ts rows "select state, config from source_connections"` shows the row; `inbound` and `outbound` are sealed.
 
 ## Gotchas
 
-- The check saves FakeSlack's signing secret, so run it before anything else seeds a Slack connection, or after `down.sh` and `up.sh`.
+- The check saves FakeSlack's signing secret, so run it before anything else seeds a Slack connection, or after `down.ts` and `up.ts`.
 - The account-links check seeds its own Slack row with another team id and signing secret. Run the two on separate runs.

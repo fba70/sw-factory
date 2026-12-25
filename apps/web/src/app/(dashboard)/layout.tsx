@@ -29,9 +29,9 @@ export default async function DashboardLayout({ children }: { children: ReactNod
   return (
     <ComputeRateProvider usdPerHour={settings.computeUsdPerHour}>
       <BoardProvider initial={cards} readAt={readAt.getTime()}>
-        <AppShell role={me.role} login={me.login} setup={setup} defaultCollapsed={collapsed}>
+        <AppShell role={me.role} email={me.email} setup={setup} defaultCollapsed={collapsed}>
           <MeProvider me={{ actor: me.actor, role: me.role }}>
-            <ActorNamesProvider names={{ ...drivers, [me.actor]: me.login }}>
+            <ActorNamesProvider names={{ ...drivers, [me.actor]: me.email }}>
               <ToastProvider>{children}</ToastProvider>
             </ActorNamesProvider>
           </MeProvider>

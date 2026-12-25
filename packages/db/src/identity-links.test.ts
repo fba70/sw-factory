@@ -8,7 +8,7 @@ import { identitiesOf, linkIdentity, principalOfExternal, unlinkIdentity } from 
 import { inviteMember, joinMember, removeMember } from "./members";
 import { migrate } from "./migrate";
 import { createDatabase, type Database } from "./pool";
-import { accounts, events, identityLinks, members, ownerBinding, users } from "./schema";
+import { events, identityLinks, members, ownerBinding, users } from "./schema";
 
 const OWNER_ID = "owner1";
 const OWNER = actorOf(OWNER_ID);
@@ -21,18 +21,17 @@ describeDb("identity links on Postgres", () => {
   let database: TestDatabase;
   let pg: Database;
 
-  async function newUser(githubLogin?: string): Promise<string> {
+  async function newUser(): Promise<string> {
     const id = unique("user");
-    await pg.db.insert(users).values({ id, name: id, email: `${id}@example.test`, githubLogin: githubLogin ?? id });
+    await pg.db.insert(users).values({ id, name: id, email: `${id}@example.test` });
     return id;
   }
 
   beforeAll(async () => {
     database = await freshDatabase({ setup: migrate });
     pg = createDatabase(database.url, 4);
-    await pg.db.insert(users).values({ id: OWNER_ID, name: "Octo Cat", email: "octocat@example.test", githubLogin: "octocat" });
-    await pg.db.insert(accounts).values({ id: "acc-owner", userId: OWNER_ID, providerId: "github", accountId: "583231" });
-    await pg.db.insert(ownerBinding).values({ githubId: "583231", githubLogin: "octocat" });
+    await pg.db.insert(users).values({ id: OWNER_ID, name: "Octo Cat", email: "octocat@example.test" });
+    await pg.db.insert(ownerBinding).values({ userId: "owner1", email: "octocat@example.test" });
   });
   afterAll(async () => {
     await pg?.end();
@@ -46,7 +45,7 @@ describeDb("identity links on Postgres", () => {
     expect(await linkIdentity(pg.db, OWNER_ID, slack(current, "Octo Cat"), linkRequestId())).toEqual({ kind: "relinked" });
     expect(await identitiesOf(pg.db, OWNER_ID)).toMatchObject([{ provider: "slack", externalId: current, workspaceId: T1, displayName: "Octo Cat" }]);
     expect(await principalOfExternal(pg.db, "slack", old, T1), "the replaced account acts as no one").toBeNull();
-    expect(await principalOfExternal(pg.db, "slack", current, T1)).toEqual({ id: OWNER_ID, actor: OWNER, login: "octocat", role: "owner" });
+    expect(await principalOfExternal(pg.db, "slack", current, T1)).toEqual({ id: OWNER_ID, actor: OWNER, email: "octocat@example.test", role: "owner" });
     await unlinkIdentity(pg.db, OWNER_ID, "slack", crypto.randomUUID());
   });
 
@@ -138,30 +137,30 @@ describeDb("identity links on Postgres", () => {
   });
 
   test("a member's link acts as the member only while the seat is active, and a re-invite restores it with no write to the link", async () => {
-    const mona = await newUser("monalisa");
-    await pg.db.insert(accounts).values({ id: unique("acc"), userId: mona, providerId: "github", accountId: "583999" });
+    const mona = await newUser();
+    const email = `${mona}@example.test`;
     const externalId = unique("U-MONA");
     await linkIdentity(pg.db, mona, slack(externalId, "Mona"), linkRequestId());
     expect(await principalOfExternal(pg.db, "slack", externalId, T1), "no seat yet").toBeNull();
-    expect((await inviteMember(pg.db, { login: "monalisa", by: OWNER, requestId: randomUUID(), ownerLogin: "octocat", now: new Date() })).kind).toBe("invited");
-    expect(await joinMember(pg.db, { login: "monalisa", githubId: "583999", githubLogin: "monalisa", atVersion: 1 })).toBe("joined");
-    const member = { id: mona, actor: actorOf(mona), login: "monalisa", role: "member" as const };
+    expect((await inviteMember(pg.db, { email, by: OWNER, requestId: randomUUID(), ownerEmail: "octocat@example.test", now: new Date() })).kind).toBe("invited");
+    expect(await joinMember(pg.db, { email, userId: mona, atVersion: 1 })).toBe("joined");
+    const member = { id: mona, actor: actorOf(mona), email, role: "member" as const };
     expect(await principalOfExternal(pg.db, "slack", externalId, T1)).toEqual(member);
 
     const [before] = await pg.db.select().from(identityLinks).where(eq(identityLinks.externalId, externalId));
-    await removeMember(pg.db, { login: "monalisa", by: OWNER, requestId: randomUUID(), now: new Date() });
+    await removeMember(pg.db, { email, by: OWNER, requestId: randomUUID(), now: new Date() });
     expect(await principalOfExternal(pg.db, "slack", externalId, T1), "removed").toBeNull();
 
-    const reinvited = await inviteMember(pg.db, { login: "monalisa", by: OWNER, requestId: randomUUID(), ownerLogin: "octocat", now: new Date() });
+    const reinvited = await inviteMember(pg.db, { email, by: OWNER, requestId: randomUUID(), ownerEmail: "octocat@example.test", now: new Date() });
     expect(reinvited.kind).toBe("invited");
-    const [{ version }] = (await pg.db.select({ version: members.version }).from(members).where(eq(members.login, "monalisa"))) as [{ version: number }];
-    expect(await joinMember(pg.db, { login: "monalisa", githubId: "583999", githubLogin: "monalisa", atVersion: version })).toBe("joined");
+    const [{ version }] = (await pg.db.select({ version: members.version }).from(members).where(eq(members.email, email))) as [{ version: number }];
+    expect(await joinMember(pg.db, { email, userId: mona, atVersion: version })).toBe("joined");
     expect(await principalOfExternal(pg.db, "slack", externalId, T1)).toEqual(member);
     const [after] = await pg.db.select().from(identityLinks).where(eq(identityLinks.externalId, externalId));
     expect(after).toEqual(before);
   });
 
-  test("a link of a user with no GitHub account, or an unknown account, is no one", async () => {
+  test("a link of a user with no seat, or an unknown account, is no one", async () => {
     const stray = await newUser();
     const externalId = unique("U-STRAY");
     await linkIdentity(pg.db, stray, slack(externalId), linkRequestId());

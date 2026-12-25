@@ -25,14 +25,14 @@ function fakeSandboxes(opts: { stderr?: string; files?: Record<string, string>; 
   const files = { ...opts.files };
   let cliRunning = true;
   let sandboxDown = false;
-  let renderFlaky = false;
+  let platformFlaky = false;
   const created: CreateSandbox[] = [];
   const terminated: string[] = [];
   let aborted = false;
   const sandboxes: LoginDeps["sandboxes"] = {
     async create(spec) {
       created.push(spec);
-      if (spec.source.kind === "snapshot" && opts.goneSnapshots?.includes(spec.source.snapshotId)) throw Object.assign(new Error("Render answered 400"), { statusCode: 400 });
+      if (spec.source.kind === "snapshot" && opts.goneSnapshots?.includes(spec.source.snapshotId)) throw Object.assign(new Error("Platform answered 400"), { statusCode: 400 });
       const info: SandboxInfo = { id: SandboxId.parse("sbx-login"), name: spec.name, groupId: group, status: "creating", networkPolicy: spec.networkPolicy, createdAt: new Date() };
       return info;
     },
@@ -62,11 +62,11 @@ function fakeSandboxes(opts: { stderr?: string; files?: Record<string, string>; 
       return null;
     },
     async exec() {
-      if (sandboxDown || renderFlaky) throw Object.assign(new Error("Render answered 409"), { statusCode: 409 });
+      if (sandboxDown || platformFlaky) throw Object.assign(new Error("Platform answered 409"), { statusCode: 409 });
       return { exitCode: cliRunning ? 0 : 1, stdout: "", stderr: "" };
     },
     async get(id) {
-      if (renderFlaky) throw Object.assign(new Error("Render answered 502"), { statusCode: 502 });
+      if (platformFlaky) throw Object.assign(new Error("Platform answered 502"), { statusCode: 502 });
       return { id, name: null, groupId: group, status: sandboxDown ? "terminated" : "running", networkPolicy: { type: "deny-all" }, createdAt: new Date() };
     },
   };
@@ -74,7 +74,7 @@ function fakeSandboxes(opts: { stderr?: string; files?: Record<string, string>; 
     sandboxDown = true;
   };
   const renderFlakes = (flaky: boolean) => {
-    renderFlaky = flaky;
+    platformFlaky = flaky;
   };
   const cliExits = () => {
     cliRunning = false;
@@ -171,7 +171,7 @@ describeDb("connectLogin", () => {
     expect(await getLogin(database.db, first.login.id)).toMatchObject({ state: "failed" });
   });
 
-  test("a ready base snapshot Render no longer has is retired, and the login starts from the next ready one", async () => {
+  test("a ready base snapshot the platform no longer has is retired, and the login starts from the next ready one", async () => {
     const fallthrough = SandboxGroupId.parse("sbg-logingone00000000000");
     const older = await seedReadyBaseSnapshot(database, baseProvision().hash, fallthrough, "snp-loginolder");
     const newest = await database.db
@@ -227,7 +227,7 @@ describeDb("connectLogin", () => {
     expect(await getLogin(database.db, expiring.id)).toMatchObject({ state: "expired" });
   });
 
-  test("after the exec stream drops, a sandbox Render reports terminated ends the login failed instead of waiting out the link", async () => {
+  test("after the exec stream drops, a sandbox the platform reports terminated ends the login failed instead of waiting out the link", async () => {
     const fake = fakeSandboxes();
     const login = await start(fake);
     await waiting(login.id);
@@ -238,7 +238,7 @@ describeDb("connectLogin", () => {
     expect(await getLogin(database.db, login.id)).toMatchObject({ state: "failed" });
   });
 
-  test("after the exec stream drops, a Render error that says nothing about the sandbox keeps the login waiting", async () => {
+  test("after the exec stream drops, a platform error that says nothing about the sandbox keeps the login waiting", async () => {
     const fake = fakeSandboxes();
     const login = await start(fake);
     await waiting(login.id);

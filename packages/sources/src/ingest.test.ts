@@ -47,9 +47,9 @@ describeDb("ingest a GitHub issue", () => {
     await seedRepo(pg.db, repo);
     await seedRepo(pg.db, api);
     await pg.db.insert(schema.repos).values({ fullName: disabled, enabled: false });
-    await pg.db.insert(schema.users).values({ id: "owner1", name: "Octo Cat", email: "octocat@example.test", githubLogin: "octocat" });
+    await pg.db.insert(schema.users).values({ id: "owner1", name: "Octo Cat", email: "octocat@example.test" });
     await pg.db.insert(schema.accounts).values({ id: "acc1", userId: "owner1", providerId: "github", accountId: String(OWNER_GITHUB_ID) });
-    await pg.db.insert(schema.ownerBinding).values({ githubId: String(OWNER_GITHUB_ID), githubLogin: "octocat" });
+    await pg.db.insert(schema.ownerBinding).values({ userId: "owner1", email: "octocat@example.test" });
   });
   afterAll(async () => {
     await pg?.end();

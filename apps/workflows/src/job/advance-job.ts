@@ -34,7 +34,7 @@ export async function advanceJob(given: JobDeps, input: AdvanceInput): Promise<A
 
 /**
  * A run that throws moves the job's wake to a capped backoff and records reactor.failed, so a broken job neither retries on
- * every reconcile tick nor fails out of sight. The error still fails the task, so Render keeps its own retries and logs.
+ * every reconcile tick nor fails out of sight. The error still fails the task, so the platform keeps its own retries and logs.
  */
 async function recordFailure(deps: JobDeps, job: JobId, step: string, error: unknown): Promise<void> {
   const message = error instanceof Error ? `${error.name}: ${error.message}` : String(error);

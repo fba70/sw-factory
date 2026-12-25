@@ -5,15 +5,15 @@ import { JOB } from "./fixtures.test-support";
 const scripted = (reply: Awaited<ReturnType<RunTask>>) => {
   const calls: { task: string; args: unknown[] }[] = [];
   const runTask: RunTask = async (task, args) => (calls.push({ task, args }), reply);
-  return { calls, ops: opsClient(runTask, "factory-wf") };
+  return { calls, ops: opsClient(runTask) };
 };
 
 describe("opsClient", () => {
-  test("runs <slug>/<task> with the args and parses the first result", async () => {
+  test("runs the task with the args and parses the first result", async () => {
     const { calls, ops } = scripted({ status: "succeeded", results: [{ job: JOB, attempt: 1, turn: "turn_abc", runId: "trn-1", extra: true }] });
     const out = await ops.run("smokeTurn", { prompt: "p", repo: "ski043/marshal-factory-demo" });
     expect(out).toMatchObject({ job: JOB, attempt: 1, turn: "turn_abc" });
-    expect(calls).toEqual([{ task: "factory-wf/smokeTurn", args: [{ prompt: "p", repo: "ski043/marshal-factory-demo" }] }]);
+    expect(calls).toEqual([{ task: "smokeTurn", args: [{ prompt: "p", repo: "ski043/marshal-factory-demo" }] }]);
   });
 
   test("a failed run throws an OpsError naming the task, status and error", async () => {

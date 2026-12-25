@@ -1,16 +1,17 @@
 import { jobPath, onboardingJobId, RepoFullName } from "@factory/core";
-import { $ } from "bun";
 import { randomUUID } from "node:crypto";
-import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import type { Locator, Page } from "playwright";
+import { rows } from "../scripts/db";
 import { openDashboard, reposPath } from "../scripts/drive";
 import { serveFakeGitHub } from "../scripts/fake-github";
+import { needsPipeline } from "../scripts/run";
 
-const db = join(import.meta.dir, "../scripts/db.sh");
+needsPipeline("onboarding");
+
 const repo = RepoFullName.parse(`acme/onboard-${randomUUID().slice(0, 6)}`);
 const job = onboardingJobId(repo, 1);
 
-const rows = async (query: string) => (await $`${db} rows ${query}`.text()).trim();
 const onboardingJobs = () => rows(`select id || '|' || stage || '|' || attempt from jobs where repo = '${repo}' order by id`);
 const check = (ok: boolean, message: string) => {
   if (!ok) throw new Error(message);
@@ -22,7 +23,7 @@ async function reloadUntil(page: Page, state: Locator, kind: string, timeoutMs =
     await page.goto(reposPath(repo));
     if ((await state.getAttribute("data-onboarding")) === kind) return;
     if (Date.now() > deadline) throw new Error(`${repo} never reached ${kind}; the line reads ${JSON.stringify(await state.textContent())}`);
-    await Bun.sleep(1_000);
+    await sleep(1_000);
   }
 }
 
@@ -49,9 +50,9 @@ try {
   const deadline = Date.now() + 60_000;
   while ((await readAt()) === firstRead) {
     check(Date.now() < deadline, "Refresh recipe never recorded a second read");
-    await Bun.sleep(500);
+    await sleep(500);
   }
-  await Bun.sleep(2_000);
+  await sleep(2_000);
   check((await rows(`select count(*) from jobs where repo = '${repo}'`)) === "1", `a second read filed another job: ${await onboardingJobs()}`);
   note({ step: "Refresh recipe converged on the same job", jobs: await onboardingJobs() });
 

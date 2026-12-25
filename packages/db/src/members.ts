@@ -1,67 +1,49 @@
-import { createHash, randomBytes } from "node:crypto";
-import { type ActorId, actorOf, decideSeatChange, type GitHubAccount, INVITE_TTL_MS, JobId, normalizeLogin, type Seat, type SeatDecisions } from "@factory/core";
+import { type ActorId, actorOf, decideSeatChange, INVITE_TTL_MS, JobId, normalizeEmail, type Seat, type SeatDecisions } from "@factory/core";
 import { memberInvited, memberJoined, memberRemoved } from "@factory/events";
-import { and, eq, inArray } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import type { Db, Queryable, Tx } from "./pool";
-import { usersOfGitHubId, endAccessOf } from "./access";
-import { events, jobs, members } from "./schema";
+import { events, jobs, members, sessions } from "./schema";
 import { handBackFrom } from "./intents";
 import { insertEvents, VersionConflict, withRetries } from "./store";
 import { memberStream } from "./streams";
 
 const SOURCE = "web";
 
-export const hashInviteToken = (token: string): string => createHash("sha256").update(token).digest("hex");
-
-/** 32 random bytes in base64url. */
-export const INVITE_TOKEN = /^[A-Za-z0-9_-]{43}$/;
-
-export const invitePath = (token: string): string => `/sign-in/invite/${token}`;
-
 type MemberRecord = typeof members.$inferSelect;
 
 function seatOf(row: MemberRecord): Seat {
-  const { login, version } = row;
+  const { email, version } = row;
   switch (row.state) {
     case "invited":
-      if (row.tokenHash === null || row.expiresAt === null) throw new Error(`members row ${login} is invited without a token`);
-      return { state: "invited", login, tokenHash: row.tokenHash, expiresAt: row.expiresAt, version };
+      if (row.expiresAt === null) throw new Error(`members row ${email} is invited without an expiry`);
+      return { state: "invited", email, expiresAt: row.expiresAt, version };
     case "active":
-      if (row.githubId === null) throw new Error(`members row ${login} is active without a GitHub account`);
-      return { state: "active", login, githubId: row.githubId, githubLogin: row.githubLogin ?? login, version };
+      if (row.userId === null) throw new Error(`members row ${email} is active without a user`);
+      return { state: "active", email, userId: row.userId, version };
     case "removed":
-      return { state: "removed", login, version };
+      return { state: "removed", email, version };
   }
-}
-
-async function seatOfLogin(db: Queryable, login: string): Promise<Seat | null> {
-  const [row] = await db.select().from(members).where(eq(members.login, login));
-  return row ? seatOf(row) : null;
 }
 
 /**
  * Every write to a seat locks its members row before it appends, so a write and the projection update of a concurrent one
  * never wait on each other in opposite orders.
  */
-const lockSeat = async (tx: Tx, login: string) => (await tx.select().from(members).where(eq(members.login, login)).for("update"))[0];
+const lockSeat = async (tx: Tx, email: string) => (await tx.select().from(members).where(eq(members.email, email)).for("update"))[0];
 
-/** The seat a GitHub account signs in on: the active seat holding its id, else the seat named by its login. */
-export async function seatFor(db: Queryable, account: GitHubAccount): Promise<Seat | null> {
-  const [held] = await db.select().from(members).where(and(eq(members.githubId, account.id), eq(members.state, "active")));
-  if (held) return seatOf(held);
-  const login = normalizeLogin(account.login);
-  return login === null ? null : seatOfLogin(db, login);
+export async function seatFor(db: Queryable, email: string): Promise<Seat | null> {
+  const [row] = await db.select().from(members).where(eq(members.email, email.toLowerCase()));
+  return row ? seatOf(row) : null;
 }
 
-/** `version` is the seat's stream version, which a New link, Revoke or Remove sends back so a stale page cannot act on a seat that changed under it. */
-export type MemberRow = Pick<MemberRecord, "login" | "state" | "githubLogin" | "invitedBy" | "invitedAt" | "joinedAt" | "removedAt" | "expiresAt" | "version">;
+/** `version` is the seat's stream version, which an Invite again, Revoke or Remove sends back so a stale page cannot act on a seat that changed under it. */
+export type MemberRow = Pick<MemberRecord, "email" | "state" | "invitedBy" | "invitedAt" | "joinedAt" | "removedAt" | "expiresAt" | "version">;
 
 export async function listMembers(db: Queryable): Promise<MemberRow[]> {
   return db
     .select({
-      login: members.login,
+      email: members.email,
       state: members.state,
-      githubLogin: members.githubLogin,
       invitedBy: members.invitedBy,
       invitedAt: members.invitedAt,
       joinedAt: members.joinedAt,
@@ -70,16 +52,7 @@ export async function listMembers(db: Queryable): Promise<MemberRow[]> {
       version: members.version,
     })
     .from(members)
-    .orderBy(members.login);
-}
-
-/** The login an invite link names and when it expires. An expired invite is returned too, so the landing page can say it expired; the join decision checks expiry itself. */
-export async function inviteByToken(db: Queryable, token: string): Promise<{ login: string; expiresAt: Date } | null> {
-  const [row] = await db
-    .select({ login: members.login, expiresAt: members.expiresAt })
-    .from(members)
-    .where(and(eq(members.tokenHash, hashInviteToken(token)), eq(members.state, "invited")));
-  return row?.expiresAt ? { login: row.login, expiresAt: row.expiresAt } : null;
+    .orderBy(members.email);
 }
 
 /** True when the page acted on a seat version that is no longer current: another tab invited, revoked or a join landed since. */
@@ -88,50 +61,49 @@ const staleSeat = (row: MemberRecord | undefined, basedOn: number | undefined) =
 const keyed = async (tx: Tx, key: string) => (await tx.select({ key: events.idempotencyKey }).from(events).where(eq(events.idempotencyKey, key))).length > 0;
 
 export type InviteResult =
-  | { kind: "invited"; login: string; token: string; expiresAt: Date }
+  | { kind: "invited"; email: string; expiresAt: Date }
   | { kind: "repeated" }
   | { kind: "stale" }
-  | { kind: "refused"; reason: "bad_login" | Extract<SeatDecisions["invite"], { kind: "refuse" }>["reason"] };
+  | { kind: "refused"; reason: "bad_email" | Extract<SeatDecisions["invite"], { kind: "refuse" }>["reason"] };
 
 /**
- * Invites a login, or gives an open or removed seat a new link. Only the token's hash is stored, so the token in the result
- * is its one showing. `basedOn` is the seat version the page showed: a New link from a page that missed a revoke or a join
- * is `stale`, so it cannot revive a seat the owner just closed. Without it the invite applies to whatever seat is current.
+ * Invites an address, or gives an open or removed seat a new expiry. The invite holds no secret: only a person who reads the
+ * code sent to the address can join. `basedOn` is the seat version the page showed: an invite from a page that missed a
+ * revoke or a join is `stale`, so it cannot revive a seat the owner just closed. Without it the invite applies to whatever seat is current.
  */
-export async function inviteMember(db: Db, input: { login: string; by: ActorId; requestId: string; ownerLogin: string | undefined; now: Date; basedOn?: number }): Promise<InviteResult> {
-  const login = normalizeLogin(input.login);
-  if (login === null) return { kind: "refused", reason: "bad_login" };
-  const key = `member.invited:${login}:${input.requestId}`;
+export async function inviteMember(db: Db, input: { email: string; by: ActorId; requestId: string; ownerEmail: string | undefined; now: Date; basedOn?: number }): Promise<InviteResult> {
+  const email = normalizeEmail(input.email);
+  if (email === null) return { kind: "refused", reason: "bad_email" };
+  const key = `member.invited:${email}:${input.requestId}`;
   return withRetries(() =>
     db.transaction(async (tx): Promise<InviteResult> => {
       if (await keyed(tx, key)) return { kind: "repeated" };
-      const row = await lockSeat(tx, login);
+      const row = await lockSeat(tx, email);
       if (staleSeat(row, input.basedOn)) return { kind: "stale" };
-      const decision = decideSeatChange(row ? seatOf(row) : null, { kind: "invite", login, ownerLogin: input.ownerLogin }, input.now);
+      const decision = decideSeatChange(row ? seatOf(row) : null, { kind: "invite", email, ownerEmail: input.ownerEmail }, input.now);
       if (decision.kind === "refuse") return { kind: "refused", reason: decision.reason };
-      const token = randomBytes(32).toString("base64url");
       const expiresAt = new Date(input.now.getTime() + INVITE_TTL_MS);
-      const payload = { login, token_hash: hashInviteToken(token), expires_at: expiresAt.toISOString(), by: input.by, request_id: input.requestId };
-      const [appended] = await insertEvents(tx, memberStream(login), [{ type: memberInvited, source: SOURCE, payload, idempotencyKey: key }], { expectedVersion: decision.atVersion });
-      return appended?.inserted ? { kind: "invited", login, token, expiresAt } : { kind: "repeated" };
+      const payload = { email, expires_at: expiresAt.toISOString(), by: input.by, request_id: input.requestId };
+      const [appended] = await insertEvents(tx, memberStream(email), [{ type: memberInvited, source: SOURCE, payload, idempotencyKey: key }], { expectedVersion: decision.atVersion });
+      return appended?.inserted ? { kind: "invited", email, expiresAt } : { kind: "repeated" };
     }),
   );
 }
 
-export type JoinRequest = { login: string; githubId: string; githubLogin: string; atVersion: number };
+export type JoinRequest = { email: string; userId: string; atVersion: number };
 
 /**
- * Records a join that decideSignIn made against the seat at `atVersion`. Two sign-ins of one account through one link share
+ * Records a join that decideSignIn made against the seat at `atVersion`. Two sign-ins of one user share
  * the key, so the second converges on the first. Anything else written to the seat since the decision makes it stale, and
  * the caller decides again on the fresh seat.
  */
 export async function joinMember(db: Db, join: JoinRequest): Promise<"joined" | "stale"> {
-  const payload = { login: join.login, github_id: join.githubId, github_login: join.githubLogin };
-  const key = `member.joined:${join.login}@${join.atVersion}:${join.githubId}`;
+  const payload = { email: join.email, by: actorOf(join.userId) };
+  const key = `member.joined:${join.email}@${join.atVersion}:${join.userId}`;
   try {
     await db.transaction(async (tx) => {
-      await lockSeat(tx, join.login);
-      await insertEvents(tx, memberStream(join.login), [{ type: memberJoined, source: SOURCE, payload, idempotencyKey: key }], { expectedVersion: join.atVersion });
+      await lockSeat(tx, join.email);
+      await insertEvents(tx, memberStream(join.email), [{ type: memberJoined, source: SOURCE, payload, idempotencyKey: key }], { expectedVersion: join.atVersion });
     });
     return "joined";
   } catch (error) {
@@ -140,46 +112,49 @@ export async function joinMember(db: Db, join: JoinRequest): Promise<"joined" | 
   }
 }
 
-export type RemoveResult = { kind: "removed"; login: string; was: "invited" | "member" | "removed"; handedBack: JobId[] } | { kind: "stale" } | { kind: "refused"; reason: "bad_login" | "not_invited" };
+export type RemoveResult = { kind: "removed"; email: string; was: "invited" | "member" | "removed"; handedBack: JobId[] } | { kind: "stale" } | { kind: "refused"; reason: "bad_email" | "not_invited" };
 
 /**
  * Revokes an invite or removes a member. In the same transaction it ends that member's sessions and hands back, as `by`,
  * every job the member drives, so no removed member is left holding a job. A repeat writes the removal once and hands back
  * whatever the member still drives. `handedBack` names the jobs this call handed back, so the caller can kick them.
- * `basedOn` is the seat version the page showed, as for inviteMember: a revoke from a page that missed a new link or a join
+ * `basedOn` is the seat version the page showed, as for inviteMember: a revoke from a page that missed a new invite or a join
  * is `stale`, so the owner sees what changed before acting on it.
  */
-export async function removeMember(db: Db, input: { login: string; by: ActorId; requestId: string; now: Date; basedOn?: number }): Promise<RemoveResult> {
-  const login = normalizeLogin(input.login);
-  if (login === null) return { kind: "refused", reason: "bad_login" };
-  const key = `member.removed:${login}:${input.requestId}`;
+export async function removeMember(db: Db, input: { email: string; by: ActorId; requestId: string; now: Date; basedOn?: number }): Promise<RemoveResult> {
+  const email = normalizeEmail(input.email);
+  if (email === null) return { kind: "refused", reason: "bad_email" };
+  const key = `member.removed:${email}:${input.requestId}`;
   return withRetries(() =>
     db.transaction(async (tx): Promise<RemoveResult> => {
-      const row = await lockSeat(tx, login);
+      const row = await lockSeat(tx, email);
       const alreadyRemoved = await keyed(tx, key);
       if (!alreadyRemoved && staleSeat(row, input.basedOn)) return { kind: "stale" };
       const decision = alreadyRemoved ? ({ kind: "unchanged" } as const) : decideSeatChange(row ? seatOf(row) : null, { kind: "remove" }, input.now);
       if (decision.kind === "refuse") return { kind: "refused", reason: decision.reason };
       if (decision.kind === "remove") {
-        const payload = { login, by: input.by, request_id: input.requestId, was: decision.was };
-        await insertEvents(tx, memberStream(login), [{ type: memberRemoved, source: SOURCE, payload, idempotencyKey: key }], { expectedVersion: decision.atVersion });
+        const payload = { email, by: input.by, request_id: input.requestId, was: decision.was };
+        await insertEvents(tx, memberStream(email), [{ type: memberRemoved, source: SOURCE, payload, idempotencyKey: key }], { expectedVersion: decision.atVersion });
       }
-      const githubId = row?.githubId ?? null;
-      if (githubId !== null) await endAccessOf(tx, githubId);
-      const handedBack = githubId === null ? [] : await handBackJobsOf(tx, githubId, input.by, input.requestId);
-      return { kind: "removed", login, was: decision.kind === "remove" ? decision.was : "removed", handedBack };
+      const userId = row?.userId ?? null;
+      if (userId !== null) await endSessionsOf(tx, userId);
+      const handedBack = userId === null ? [] : await handBackJobsOf(tx, userId, input.by, input.requestId);
+      return { kind: "removed", email, was: decision.kind === "remove" ? decision.was : "removed", handedBack };
     }),
   );
 }
 
-async function handBackJobsOf(tx: Tx, githubId: string, by: ActorId, requestId: string): Promise<JobId[]> {
-  const drivers = (await usersOfGitHubId(tx, githubId)).map((holder) => actorOf(holder.userId));
-  if (drivers.length === 0) return [];
-  const driven = await tx.select({ id: jobs.id }).from(jobs).where(inArray(jobs.driver, drivers)).orderBy(jobs.id);
+export async function endSessionsOf(db: Queryable, userId: string): Promise<void> {
+  await db.delete(sessions).where(eq(sessions.userId, userId));
+}
+
+async function handBackJobsOf(tx: Tx, userId: string, by: ActorId, requestId: string): Promise<JobId[]> {
+  const driver = actorOf(userId);
+  const driven = await tx.select({ id: jobs.id }).from(jobs).where(eq(jobs.driver, driver)).orderBy(jobs.id);
   const handed: JobId[] = [];
   for (const { id } of driven) {
     const job = JobId.parse(id);
-    if (await handBackFrom(tx, by, job, drivers, requestId)) handed.push(job);
+    if (await handBackFrom(tx, by, job, driver, requestId)) handed.push(job);
   }
   return handed;
 }

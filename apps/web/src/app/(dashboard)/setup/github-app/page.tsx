@@ -1,7 +1,8 @@
-import { type GitHubAppInfo, recentDeliveries, storedGitHubApp, webhookSecret } from "@factory/db";
+import { gitHubAccountOf, type GitHubAppInfo, recentDeliveries, storedGitHubApp, webhookSecret } from "@factory/db";
 import { errorText, PERMISSION_LABELS } from "@factory/core";
 import { type AppConfig, appManifest, type Installations, installUrl, MANIFEST_FORM_URL, missingPermissions, REQUIRED_APP_CONFIG } from "@factory/github";
 import { randomBytes } from "node:crypto";
+import Link from "next/link";
 import { authConfig } from "../../../../auth";
 import { MANIFEST_STATE_FLOW } from "../../../../github-app";
 import { issueState } from "../../../../oauth-state";
@@ -28,7 +29,8 @@ const RESULTS: Record<string, { text: string; tone: "success" | "info" | "error"
   bad_state: { text: "The callback did not come from this session's Create button, or that button was already used, so nothing was saved. Start again from this page.", tone: "error" },
   missing_code: { text: "GitHub sent no code back, so nothing was saved. Start again from this page.", tone: "error" },
   code_rejected: { text: "GitHub rejected the code. It is single-use and expires after an hour. Start again from this page.", tone: "error" },
-  wrong_owner: { text: "The App GitHub created belongs to another account than the signed-in owner, so nothing was saved. Delete that App on GitHub and start again from this page.", tone: "error" },
+  no_account: { text: "You have no GitHub account connected, so nothing was saved. Connect it on your account page, delete the App GitHub created, then start again.", tone: "error" },
+  wrong_owner: { text: "The App GitHub created belongs to another account than the one you connected, so nothing was saved. Delete that App on GitHub and start again from this page.", tone: "error" },
 };
 
 const link = "underline underline-offset-4 hover:text-foreground";
@@ -60,13 +62,26 @@ export default async function GitHubAppSetup({ searchParams }: { searchParams: P
           <AlertDescription className="text-foreground">{notice.text}</AlertDescription>
         </Alert>
       ) : null}
-      {app && installations ? <StoredApp app={app} installations={installations} /> : <CreateApp state={await newManifestState(owner.sessionId)} />}
+      {app && installations ? <StoredApp app={app} installations={installations} /> : (await gitHubAccountOf(db().db, owner.id)) ? <CreateApp state={await newManifestState(owner.sessionId)} /> : <ConnectAccountFirst />}
     </Page>
   );
 }
 
 async function newManifestState(sessionId: string): Promise<string> {
   return issueState(db().db, authConfig(process.env).secret, MANIFEST_STATE_FLOW, sessionId, Date.now());
+}
+
+/** The App must belong to the owner, which only a connected GitHub account can show. */
+function ConnectAccountFirst() {
+  return (
+    <ConnectionCard
+      header={<ConnectionHeader heading="h2" label="Create the GitHub App" mark="GitHub" tone="off" status="Not connected" />}
+      footer="It shows which GitHub user you are."
+      footerAction={<Button render={<Link href="/settings/account" />}>Connect your GitHub account</Button>}
+    >
+      <p className="text-pretty text-muted-foreground text-sm">Connect your GitHub account first. The factory saves only an App that this account created.</p>
+    </ConnectionCard>
+  );
 }
 
 function CreateApp({ state }: { state: string }) {

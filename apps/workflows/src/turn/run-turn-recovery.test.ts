@@ -109,7 +109,7 @@ describeDb("runTurn, revived or refused", () => {
   );
 
   const refusing = (over: Partial<SandboxApi>) => Object.assign(Object.create(api) as LocalSandboxApi, over) as unknown as SandboxApi;
-  const status = (statusCode: number) => Object.assign(new Error(`Render answered ${statusCode}`), { statusCode });
+  const status = (statusCode: number) => Object.assign(new Error(`Platform answered ${statusCode}`), { statusCode });
 
   test(
     "a repo with no main branch ends the turn failed_start on the first attempt instead of failing every retry",
@@ -131,10 +131,10 @@ describeDb("runTurn, revived or refused", () => {
   );
 
   test(
-    "a sandbox create Render refuses transiently is retried by Render, and the last attempt ends the turn failed_start",
+    "a sandbox create the platform refuses transiently is retried by the platform, and the last attempt ends the turn failed_start",
     async () => {
       const s = await scenario({}, { sandboxApi: refusing({ create: async () => Promise.reject(status(503)) }) });
-      for (let n = 1; n <= 6; n++) await expect(runTurn(s.deps, s.claimed.turn, run(`trn-${n}`)), `attempt ${n}`).rejects.toThrow("Render answered 503");
+      for (let n = 1; n <= 6; n++) await expect(runTurn(s.deps, s.claimed.turn, run(`trn-${n}`)), `attempt ${n}`).rejects.toThrow("Platform answered 503");
       expect((await loadTurnProgress(pg.db, s.claimed.turn)).turn.life.phase).toBe("pending");
       expect(await runTurn(s.deps, s.claimed.turn, run("trn-7", true))).toEqual({ turnId: s.claimed.turn, outcome: "failed_start" });
     },
@@ -142,7 +142,7 @@ describeDb("runTurn, revived or refused", () => {
   );
 
   test(
-    "a ready base snapshot Render no longer has ends the turn failed_start at once and retires the row",
+    "a ready base snapshot the platform no longer has ends the turn failed_start at once and retires the row",
     async () => {
       const group = SandboxGroupId.parse("sbg-deleted0000000000000");
       await seedReadyBaseSnapshot(pg, baseProvision().hash, group, "snp-deleted");
@@ -155,7 +155,7 @@ describeDb("runTurn, revived or refused", () => {
   );
 
   test(
-    "a ready base snapshot Render reports failed ends the turn failed_start at once and retires the row",
+    "a ready base snapshot the platform reports failed ends the turn failed_start at once and retires the row",
     async () => {
       const group = SandboxGroupId.parse("sbg-failedsnap0000000000");
       await seedReadyBaseSnapshot(pg, baseProvision().hash, group, "snp-failed");
@@ -171,7 +171,7 @@ describeDb("runTurn, revived or refused", () => {
   );
 
   test(
-    "a turn whose newest ready base snapshot Render no longer has retires it and attaches from the next ready one",
+    "a turn whose newest ready base snapshot the platform no longer has retires it and attaches from the next ready one",
     async () => {
       const group = SandboxGroupId.parse("sbg-fallthrough000000000");
       const older = await seedReadyBaseSnapshot(pg, baseProvision().hash, group, "snp-local");
@@ -199,7 +199,7 @@ describeDb("runTurn, revived or refused", () => {
   );
 
   test(
-    "a ready base snapshot Render still reports creating stays ready, and the create error goes back to Render to retry",
+    "a ready base snapshot the platform still reports creating stays ready, and the create error goes back to the platform to retry",
     async () => {
       const group = SandboxGroupId.parse("sbg-creatingsnap00000000");
       const { id } = await seedReadyBaseSnapshot(pg, baseProvision().hash, group, "snp-creating");
@@ -208,7 +208,7 @@ describeDb("runTurn, revived or refused", () => {
         snapshots: { create: async () => ({}), delete: async () => {}, get: async () => ({ id: "snp-creating", sandboxGroupId: group, status: "creating" }) },
       });
       const s = await scenario({ groupId: group }, { sandboxApi: creating });
-      await expect(runTurn(s.deps, s.claimed.turn, run("trn-creating"))).rejects.toThrow("still creating");
+      await expect(runTurn(s.deps, s.claimed.turn, run("trn-creating"))).rejects.toThrow("still being created");
       expect((await loadTurnProgress(pg.db, s.claimed.turn)).turn.life.phase).toBe("pending");
       expect(await readyBaseSnapshot(pg.db, baseProvision().hash, group)).toMatchObject({ id, snapshotId: "snp-creating" });
       expect(await runTurn(s.deps, s.claimed.turn, run("trn-creating-last", true))).toEqual({ turnId: s.claimed.turn, outcome: "failed_start" });
@@ -260,7 +260,7 @@ describeDb("runTurn, revived or refused", () => {
   );
 
   test.each([true, false])(
-    "an openPr start Render refuses (last attempt: %p) records pr.failed open_failed once and settles the turn instead of rerunning it",
+    "an openPr start the platform refuses (last attempt: %p) records pr.failed open_failed once and settles the turn instead of rerunning it",
     async (last) => {
       const s = await scenario();
       let starts = 0;

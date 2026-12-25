@@ -1,25 +1,22 @@
 import { retentionPolicy } from "@factory/core";
 import { createDatabase, spendSummary } from "@factory/db";
-import { $ } from "bun";
-import { sql } from "drizzle-orm";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { retention } from "../../../../apps/workflows/src/ops/retention";
+import { rebuildCheck, rows } from "../scripts/db";
 import { openDashboard } from "../scripts/drive";
+import { needsPipeline, runEnv } from "../scripts/run";
+
+needsPipeline("retention");
 
 const TURN_BUDGET_MS = 600_000;
 const DAY = 86_400_000;
 const task = `verify retention ${new Date().toISOString()}`;
-const db = join(import.meta.dir, "../scripts/db.sh");
 
 function assert(ok: unknown, message: string): asserts ok {
   if (!ok) throw new Error(message);
 }
 
-const runEnv = readFileSync(join(process.env.VERIFY_RUN_DIR ?? join(import.meta.dir, "../../../../.verify/current"), "env"), "utf8");
-const databaseUrl = runEnv.match(/^DATABASE_URL=(.+)$/m)?.[1];
-assert(databaseUrl, "the run's env names DATABASE_URL");
-const database = createDatabase(databaseUrl, 2);
+const database = createDatabase(runEnv().DATABASE_URL ?? "", 2);
 const runRetention = (at: Date) => retention({ db: database.db, policy: retentionPolicy({}), log: () => {} }, { at: at.toISOString() });
 
 const dashboard = await openDashboard("retention");
@@ -34,7 +31,7 @@ try {
   await page.getByRole("list", { name: "Activity log" }).getByText(/Turn 1 ended/).waitFor({ timeout: TURN_BUDGET_MS });
   await page.getByRole("button", { name: "Stop job" }).click();
   await page.getByRole("alertdialog", { name: "Stop this job?" }).getByRole("button", { name: "Stop job" }).click();
-  for (let i = 0; i < 60 && (await $`${db} rows ${`select stage from jobs where id = '${job}'`}`.text()).trim() !== "failed"; i++) await Bun.sleep(1_000);
+  for (let i = 0; i < 60 && (await rows(`select stage from jobs where id = '${job}'`)) !== "failed"; i++) await sleep(1_000);
   note({ step: "stopped", job });
 
   const today = new Date().toISOString().slice(0, 10);
@@ -54,10 +51,10 @@ try {
   await capture("01-spend-before", "main");
   note({ step: "spend before", pageBefore, totals: spendBefore.map((s) => s.total) });
 
-  await database.db.execute(sql`update job_wakes set wake_at = null where job = ${job}`);
+  await database.pool.query("update job_wakes set wake_at = null where job = $1", [job]);
   const archivedRun = await runRetention(new Date(Date.now() + 8 * DAY));
   note({ step: "archive run", archivedRun });
-  const archivedAt = (await $`${db} rows ${`select archived_at from jobs where id = '${job}'`}`.text()).trim();
+  const archivedAt = (await rows(`select archived_at from jobs where id = '${job}'`));
   assert(archivedAt !== "", `the stopped job is archived: ${JSON.stringify(archivedRun)}`);
 
   await page.goto("/jobs?stage=archived");
@@ -72,7 +69,7 @@ try {
 
   const prunedRun = await runRetention(new Date(Date.now() + 100 * DAY));
   note({ step: "prune run", prunedRun });
-  const left = (await $`${db} rows ${`select (select count(*) from events where job = '${job}') + (select count(*) from jobs where id = '${job}')`}`.text()).trim();
+  const left = (await rows(`select (select count(*) from events where job = '${job}') + (select count(*) from jobs where id = '${job}')`));
   assert(left === "0", `the job's events and row are gone: ${left}`);
 
   await page.goto("/jobs");
@@ -93,9 +90,9 @@ try {
   const stable = (text: string) => text.replace(/Compute estimate \S+/, "");
   assert(stable(pageAfter) === stable(pageBefore), `the spend page shows the same turns, model spend and tokens: ${pageBefore} vs ${pageAfter}`);
 
-  const rebuild = await $`${db} rebuild-check`.nothrow();
+  const rebuild = rebuildCheck();
   note({ step: "rebuild-check", exitCode: rebuild.exitCode });
-  assert(rebuild.exitCode === 0, `projections equal a replay:\n${rebuild.stdout}`);
+  assert(rebuild.exitCode === 0, `projections equal a replay:\n${rebuild.output}`);
   console.log(JSON.stringify({ ok: true, job, evidence: dashboard.evidence }));
 } finally {
   await dashboard.close();

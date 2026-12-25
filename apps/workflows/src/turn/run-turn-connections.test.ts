@@ -192,7 +192,7 @@ describeDb("runTurn, its base refresh and its agent's connection", () => {
   });
 
   test(
-    "revivePr after a dispatch runTurn never recorded starts generation 2, not runTurn's key that Render would map back to its run",
+    "revivePr after a dispatch runTurn never recorded starts generation 2, not runTurn's key that the platform would map back to its run",
     async () => {
       const s = await scenario({ crash: throwOnNthHit("after-pr-start", 1).hook });
       await expect(runTurn(s.deps, s.claimed.turn, run("trn-last", true))).rejects.toBeInstanceOf(Crash);

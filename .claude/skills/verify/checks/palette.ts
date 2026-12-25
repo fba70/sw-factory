@@ -1,9 +1,6 @@
-import { $ } from "bun";
 import { join } from "node:path";
+import { rows } from "../scripts/db";
 import { openDashboard } from "../scripts/drive";
-
-const db = join(import.meta.dir, "../scripts/db.sh");
-const rows = async (query: string) => (await $`${db} rows ${query}`.text()).trim();
 
 const dashboard = await openDashboard("palette");
 const { page, note, close, evidence } = dashboard;
@@ -42,7 +39,7 @@ async function closeWithEscape(dialog: typeof palette) {
 
 try {
   const [id, title] = (await rows("select id, title from jobs order by stage_at desc limit 1")).split("|");
-  if (!id || !title) throw new Error("no job to search for: run seed.sh or checks/new-job.ts first");
+  if (!id || !title) throw new Error("no job to search for: run seed.ts or checks/new-job.ts first");
   note({ job: id, title });
 
   await page.goto("/activity");

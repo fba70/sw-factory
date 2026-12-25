@@ -36,11 +36,11 @@ describeDb("linking a Slack or Linear account", () => {
     database = await freshDatabase({ setup: migrate });
     pg = createDatabase(database.url, 4);
     await pg.db.insert(schema.users).values([
-      { id: "owner1", name: "Octo Cat", email: "octocat@example.test", githubLogin: "octocat" },
-      { id: "mona1", name: "Mona", email: "mona@example.test", githubLogin: "monalisa" },
+      { id: "owner1", name: "Octo Cat", email: "octocat@example.test" },
+      { id: "mona1", name: "Mona", email: "mona@example.test" },
     ]);
     await pg.db.insert(schema.accounts).values({ id: "acc-owner", userId: "owner1", providerId: "github", accountId: "583231" });
-    await pg.db.insert(schema.ownerBinding).values({ githubId: "583231", githubLogin: "octocat" });
+    await pg.db.insert(schema.ownerBinding).values({ userId: "owner1", email: "octocat@example.test" });
     await saveSourceConnection(pg.db, keys, "slack", slackConnection("slack-client"), actorOf("owner1"));
     await saveSourceConnection(pg.db, keys, "linear", linearConnection, actorOf("owner1"));
   });

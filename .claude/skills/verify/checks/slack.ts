@@ -1,15 +1,14 @@
 import { ItemKey, JobId, RepoFullName, SLACK_SYNC } from "@factory/core";
 import { createDatabase, linkIdentity, schema, sealingKeysFrom, seedRepo, updateSourceConfig } from "@factory/db";
 import { FakeSlack, linkRequestId } from "@factory/testing";
-import { eq } from "drizzle-orm";
-import { readFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { connectSlack } from "../../../../apps/workflows/src/ops/connect-slack";
 import { openDashboard } from "../scripts/drive";
-import { clearSources, setSeededRepo } from "../scripts/fresh-state";
+import { clearSources, ownerId, setSeededRepo } from "../scripts/fresh-state";
+import { runEnv } from "../scripts/run";
 
-const runDir = process.env.VERIFY_RUN_DIR ?? join(import.meta.dir, "../../../../.verify/current");
-const env = Object.fromEntries([...readFileSync(join(runDir, "env"), "utf8").matchAll(/^([A-Z_]+)=(.*)$/gm)].map((m) => [m[1]!, m[2]!]));
+const env = runEnv();
 const database = createDatabase(env.DATABASE_URL ?? "", 2);
 const keys = sealingKeysFrom(env);
 const slack = new FakeSlack(env.VERIFY_BASE_URL);
@@ -23,7 +22,7 @@ const expect = (ok: boolean, what: string, fact: Record<string, unknown> = {}) =
   note({ check: what, ok, ...fact });
   if (!ok) failures.push(what);
 };
-const slackRow = async () => (await database.db.select().from(schema.sourceConnections).where(eq(schema.sourceConnections.source, "slack")))[0];
+const slackRow = async () => (await database.db.select().from(schema.sourceConnections)).find((row) => row.source === "slack");
 const post = (request: Request) => fetch(request.url, { method: "POST", headers: request.headers, body: request.body, duplex: "half" } as RequestInit);
 
 try {
@@ -48,7 +47,7 @@ try {
   expect(saved?.state === "failed" && (saved.detail ?? "").includes("did not start") && savedStatus.startsWith("Saved"), "Connect Slack saves the connection, and a check that cannot start reads failed, not checking", { savedStatus, state: saved?.state });
   expect(!JSON.stringify(saved).includes(slack.botToken) && !JSON.stringify(saved).includes(slack.signingSecret), "the row holds no secret in the clear");
   await capture("03-setup-slack-saved");
-  const savedFact = (await database.db.select({ payload: schema.events.payload }).from(schema.events).where(eq(schema.events.stream, "source:slack")))[0]?.payload;
+  const savedFact = (await database.pool.query<{ payload: unknown }>("select payload from events where stream = 'source:slack' order by seq desc limit 1")).rows[0]?.payload;
   expect(savedFact !== undefined && !JSON.stringify(savedFact).includes(slack.botToken), "Connect Slack records one source.saved that names no credential", { savedFact });
 
   const connected = await connectSlack({ db: database.db, keys, fetch: slack.fetch }, { savedAt: saved!.updatedAt.toISOString() }, { runId: "verify", last: false });
@@ -95,12 +94,11 @@ try {
   await page.getByRole("form", { name: "Slack notifications" }).locator("[role=status]:not(svg)").waitFor();
   await page.locator("[data-slack-blocked]").waitFor({ state: "detached" });
   expect((await page.locator("[data-slack-blocked]").count()) === 0, "saving the destination again clears the refusal");
-  await database.db.delete(schema.slackMessages).where(eq(schema.slackMessages.id, "verifystuck00001"));
+  await database.pool.query("delete from slack_messages where id = 'verifystuck00001'");
 
   await seedRepo(database.db, RepoFullName.parse(REPO));
   await setSeededRepo(REPO, true);
-  const [owner] = await database.db.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.githubLogin, "octocat"));
-  await linkIdentity(database.db, owner!.id, { provider: "slack", externalId: "U0OCTO", workspaceId: slack.team.id, displayName: "Octo Cat" }, linkRequestId());
+  await linkIdentity(database.db, await ownerId(database), { provider: "slack", externalId: "U0OCTO", workspaceId: slack.team.id, displayName: "Octo Cat" }, linkRequestId());
 
   const composer = await post(slack.command("U0OCTO", "Fix the flaky login test"));
   const composerBody = (await composer.json()) as Record<string, unknown>;
@@ -115,8 +113,8 @@ try {
   const slackSource = await page.locator('li[data-source="slack"]').innerText();
   expect(slackSource.includes("Last delivery") && slackSource.includes("slack.command"), "/health lists the Slack requests as Slack deliveries", { slackSource });
   await capture("08-health-slack-deliveries", "main");
-  await Bun.write(join(dashboard.evidence, "composer.json"), JSON.stringify(composerBody, null, 2));
-  await Bun.write(join(dashboard.evidence, "link-prompt.json"), JSON.stringify(promptBody, null, 2));
+  writeFileSync(join(dashboard.evidence, "composer.json"), JSON.stringify(composerBody, null, 2));
+  writeFileSync(join(dashboard.evidence, "link-prompt.json"), JSON.stringify(promptBody, null, 2));
 
   if (failures.length) throw new Error(failures.join("\n"));
   console.log(JSON.stringify({ ok: true, evidence: dashboard.evidence }));
