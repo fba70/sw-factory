@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { LLM_TOKEN_PATTERN } from "./llm";
 
 export const RECIPE_PATH = ".factory/setup.json";
 
@@ -56,6 +55,8 @@ export const recipeSchema = z
     /** Installed only when the sandbox lacks them or has another version. */
     runtimes: z.object({ node: version.optional(), bun: version.optional(), python: version.optional() }).strict().optional(),
     setup: z.array(command).max(50),
+    /** Run before each turn, after setup: what the agent needs running, such as a dev server. */
+    start: z.array(command).max(10).optional(),
     checks: z.object({ test: command.optional(), lint: command.optional(), typecheck: command.optional(), build: command.optional() }).strict(),
     env: z.array(envVarSchema).max(50).optional(),
     warmKey: z.array(z.string().trim().min(1).max(200)).max(50).optional(),
@@ -97,7 +98,7 @@ export function parseRecipe(text: string): RecipeParse {
     return { ok: false, error: `${RECIPE_PATH} is not valid JSON.` };
   }
   if (json && typeof json === "object" && "services" in json) {
-    return { ok: false, error: `${RECIPE_PATH} lists services, which the factory does not run yet; drop them and start them in setup if a check needs one.` };
+    return { ok: false, error: `${RECIPE_PATH} lists services, which the factory does not run yet; drop them, and start what the agent needs with \`start\`.` };
   }
   const parsed = recipeSchema.safeParse(json);
   if (!parsed.success) {
@@ -253,6 +254,7 @@ export const BUILD_EXIT: Record<number, string> = {
   12: "installing the pinned Bun failed",
   13: "installing the pinned Python failed",
   20: "a setup command failed",
+  21: "a start command failed",
   124: "setup ran past its time limit",
   137: "setup was killed",
 };
@@ -328,6 +330,31 @@ export function buildScript(recipe: Recipe, repoDir: string, { checks, user, sec
   return `${lines.join("\n")}\n`;
 }
 
+/** How long each start command may still end with an error before the next one starts. */
+export const START_SETTLE_SECONDS = 5;
+
+/**
+ * Starts each command of the recipe's `start` in the background as the agent, one after another. A command that ends well
+ * or still runs after the settle time lets the next one start; one that ends with an error stops the script with 21. They
+ * get no secrets: what they start runs beside the agent as its user, which can read its environment.
+ */
+export function startScript(commands: readonly string[], repoDir: string, { user, settleSeconds = START_SETTLE_SECONDS }: { user: string | null; settleSeconds?: number }) {
+  const shell = commandShell(user, null);
+  const as = agentPrefix(shell);
+  const lines = ["#!/bin/bash", "set -uo pipefail", `cd ${q(repoDir)} || exit 21`, ...shell];
+  commands.forEach((cmd, i) =>
+    lines.push(
+      `echo "== start ${i + 1}: $(echo ${b64(cmd)} | base64 -d)"`,
+      `${as}${run(cmd)} &`,
+      "pid=$!",
+      `for _ in $(seq 1 ${settleSeconds * 10}); do kill -0 $pid 2>/dev/null || break; sleep 0.1; done`,
+      `if ! kill -0 $pid 2>/dev/null; then wait $pid; st=$?; [ $st -eq 0 ] || { echo "== start ${i + 1} exited $st"; exit 21; }; fi`,
+    ),
+  );
+  lines.push("exit 0");
+  return `${lines.join("\n")}\n`;
+}
+
 const agentPrefix = (shell: readonly string[]) => (shell.some((line) => line.startsWith("as_agent()")) ? "as_agent " : "");
 
 /** What `timeout` exits with when it stopped a check: 124 at the limit, 137 when the check outlived the kill grace too. */
@@ -352,7 +379,6 @@ export function parseCheckResults(text: string | null, recipe: Recipe) {
 }
 
 const PEM_BLOCK = /-----BEGIN [A-Z0-9 ]+-----[\s\S]*?(?:-----END [A-Z0-9 ]+-----|$)/g;
-const LLM_TOKENS = new RegExp(LLM_TOKEN_PATTERN.source, "g");
 
 export function scrubCredentials(text: string, envNames: readonly string[] = []) {
   let out = text.replace(PEM_BLOCK, "[redacted]");
@@ -360,8 +386,7 @@ export function scrubCredentials(text: string, envNames: readonly string[] = [])
   return out
     .replace(/((?:bearer|basic|token)\s+)[A-Za-z0-9._~+/=-]{8,}/gi, "$1[redacted]")
     .replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, "$1[redacted]@")
-    .replace(LLM_TOKENS, "[redacted]")
-    .replace(/\b(?:gh[pousr]_|github_pat_|sk-|xox[abp]-)[A-Za-z0-9_-]{10,}/g, "[redacted]");
+    .replace(/\b(?:gh[pousr]_|github_pat_|sk-|vck_|xox[abp]-)[A-Za-z0-9_-]{10,}/g, "[redacted]");
 }
 
 export const SETUP_EXCERPT_MAX = 4_000;

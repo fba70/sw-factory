@@ -6,12 +6,9 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Locator, Page } from "playwright";
 import { jobText, rebuildCheck, repeatedVersions, rows, table } from "../scripts/db";
-import { openDashboard, repoPill, reposPath } from "../scripts/drive";
+import { openDashboard, openInboxItem, repoPill, reposPath } from "../scripts/drive";
 import { serveFakeGitHub } from "../scripts/fake-github";
 import { OWNER_EMAIL } from "../scripts/people";
-import { needsPipeline } from "../scripts/run";
-
-needsPipeline("secrets");
 
 const TURN_BUDGET_MS = 600_000;
 const suffix = randomUUID().slice(0, 6);
@@ -159,8 +156,7 @@ try {
 
   await page.goto("/inbox");
   const inbox = page.getByRole("region", { name: "Inbox items" });
-  const missingItem = inbox.getByRole("listitem").filter({ hasText: repos.missing });
-  await missingItem.getByRole("button", { name: "Details for" }).click({ timeout: 30_000 });
+  await openInboxItem(page, repos.missing, 30_000);
   await inbox.getByRole("article").getByText("The repository's setup failed: required secrets are not saved: MISSING_TOKEN.").waitFor({ timeout: 30_000 });
   holdsNoValue(await page.content(), "/inbox");
   await capture("07-inbox", "main");

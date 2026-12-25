@@ -92,3 +92,13 @@ if (import.meta.main) {
     await dashboard.close();
   }
 }
+
+/** Opens the item's details in the inbox, once it is there. The list folds the items past the first 12 of a group. */
+export async function openInboxItem(page: Page, text: string, timeout: number) {
+  const inbox = page.getByRole("region", { name: "Inbox items" });
+  const item = inbox.getByRole("listitem").filter({ hasText: text });
+  const folded = inbox.getByRole("button", { name: /^Show \d+ more items$/ });
+  await item.or(folded).first().waitFor({ timeout });
+  if (await folded.isVisible()) await folded.click();
+  await item.getByRole("button", { name: "Details for" }).click({ timeout });
+}

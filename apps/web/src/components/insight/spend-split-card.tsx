@@ -107,7 +107,7 @@ export function SpendSplitCard({ total, groupings, usdPerHour }: { total: SpendL
       </div>
 
       <dl className="grid grid-cols-2 gap-x-4 gap-y-2 border-y py-3 @min-[30rem]:grid-cols-4">
-        <TotalStat label="Model spend" title="What the harnesses priced. Codex and Cursor report no price, so their turns are unpriced and count in Tokens.">
+        <TotalStat label="Model spend" title="What Claude Code reported, and Codex tokens at list price. A turn on a subscription has no price, so it is unpriced and counts in Tokens.">
           {total.model.usd === null ? (missingLabel(missingOf(total.model)) ?? formatUsd(0)) : formatUsd(total.model.usd)}
         </TotalStat>
         <TotalStat label="Compute estimate" title={`Up to ${formatRate(usdPerHour)} while a sandbox is awake, the compute rate on the Settings page. The factory does not see when a sandbox suspends, so each piece of work counts until 15 minutes after it ends.`}>

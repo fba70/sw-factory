@@ -2,21 +2,24 @@
 
 This doc says how to prove [PRD §9](../prd.md#9-acceptance-what-rock-solid-means) on the deployed factory. Each section names one §9 item, how to run it, what it spends, and what counts as a pass.
 
-The acceptance kit in `apps/workflows/scripts/acceptance/` runs most items. It starts jobs and reads their state through the operator tasks on the `factory-workflows` service (`smokeTurn`, `jobState`, `smokeControl`, `smokeTakeover`, `smokeCommand`, `smokeAnswer`, `smokeRetry`, `auditTurn`). It reads the demo repo through the GitHub REST API and never writes to it. The crash cells also call the Render API directly to cancel a run, restart `factory-web`, and read or terminate a sandbox. Every scenario is a table of steps in `scenarios.ts`, and one runner executes the table.
+The acceptance kit in `packages/pipeline/scripts/acceptance/` runs most items. It starts jobs and reads their state through operator tasks (`smokeTurn`, `jobState`, `smokeControl`, `smokeTakeover`, `smokeCommand`, `smokeAnswer`, `smokeRetry`, `auditTurn`), which it calls over the factory's ops route, `/api/ops/tasks`. It reads the demo repo through the GitHub REST API and never writes to it. The crash cells also cancel a run through the ops route, and read or delete a sandbox through the Vercel Sandbox API. Every scenario is a table of steps in `scenarios.ts`, and one runner executes the table.
+
+**Nothing here has run on Vercel yet.** Do step 8 of [deployment.md](deployment.md#8-prove-the-sandbox-against-real-vercel) first, then deploy, then run the kit.
 
 ## Run the kit
 
 ```sh
-pnpm exec tsx apps/workflows/scripts/acceptance/cli.ts list
-pnpm exec tsx apps/workflows/scripts/acceptance/cli.ts run harnesses takeover revert --dry-run
-pnpm exec tsx apps/workflows/scripts/acceptance/cli.ts run 'crash-*' --dry-run
-pnpm exec tsx apps/workflows/scripts/acceptance/cli.ts run harnesses --i-understand-this-costs-money
-pnpm exec tsx apps/workflows/scripts/acceptance/cli.ts resume --state acceptance-state.json --i-understand-this-costs-money
+pnpm exec tsx packages/pipeline/scripts/acceptance/cli.ts list
+pnpm exec tsx packages/pipeline/scripts/acceptance/cli.ts run harnesses takeover revert --dry-run
+pnpm exec tsx packages/pipeline/scripts/acceptance/cli.ts run 'crash-*' --dry-run
+pnpm exec tsx packages/pipeline/scripts/acceptance/cli.ts run harnesses --i-understand-this-costs-money
+pnpm exec tsx packages/pipeline/scripts/acceptance/cli.ts resume --state acceptance-state.json --i-understand-this-costs-money
 ```
 
+- A live run needs `FACTORY_URL`, the address of the factory, and `FACTORY_OPS_SECRET`, the same value as in the deployment. Without that value in the deployment, the ops route answers 404.
 - `--dry-run` prints each scenario's steps and calls nothing. It reads no secret and builds no client.
 - A live run refuses to start without `--i-understand-this-costs-money`. A crash cell also needs `ACCEPTANCE_CRASH=1`.
-- A name that ends in `*` selects every scenario that starts with the rest of the name, such as `crash-*` or `crash-web-*`.
+- A name that ends in `*` selects every scenario that starts with the rest of the name, such as `crash-*` or `crash-task-*`.
 - `--local` runs against the disposable local factory from the [verify skill](../.claude/skills/verify/SKILL.md). Load `.verify/current/env` first. Locally a turn ends at `waiting`, because the scratch workspace has no GitHub remote, so combine `--local` with `--stop-after N` to stop before the first GitHub step.
 - `--deadline 330m` caps the whole run, and `--poll 30s` sets how often the kit reads `jobState`.
 - `--wait 1m` replaces the length of every park step. Use it to run a long wait in minutes.
@@ -37,17 +40,17 @@ Add these in the factory repo under **Settings**, **Secrets and variables**, **A
 
 | Name | Kind | What it is | Scope |
 |---|---|---|---|
-| `ACCEPTANCE_RENDER_API_KEY` | Secret | A Render API key for the account that runs the factory. The kit uses it to start operator tasks and to look up the workflow slug. The crash cells also use it to cancel a run, restart `factory-web`, and read or terminate a sandbox. | Render API keys have no scopes and reach every service in the account. Create a key used only for acceptance, so you can revoke it alone. |
+| `ACCEPTANCE_FACTORY_OPS_SECRET` | Secret | The value of `FACTORY_OPS_SECRET` in the deployment. The kit uses it to start operator tasks, read their results and cancel a run. | It starts any task of this factory, and nothing else in Vercel. To take it back, change `FACTORY_OPS_SECRET` and redeploy. |
 | `ACCEPTANCE_GITHUB_TOKEN` | Secret | A fine-grained personal access token that reads the demo repo. The demo repo is private, so the kit cannot read it without one. | Repository access: only the demo repo. Permissions: Contents read, Pull requests read, Metadata read. Nothing writes. |
 | `ACCEPTANCE_ENABLED` | Variable | Set it to `true` to allow live runs. While it is unset, every live job is skipped. | |
 | `ACCEPTANCE_REPO` | Variable | The demo repo as `owner/name`. Optional. The default is `ski043/marshal-factory-demo`. | |
-| `FACTORY_WORKFLOW_SLUG` | Variable | The slug of `factory-workflows`. Optional. Without it, the kit finds the slug by the service name. | |
-| `FACTORY_WEB_NAME` | Variable | The name of the web service the crash cells restart. Optional. The default is `factory-web`. | |
-| `RENDER_WORKSPACE_ID` | Variable | The `tea-…` id of the workspace that holds the sandboxes. Optional. The crash cells need it only when the Render key reaches more than one workspace. | |
+| `FACTORY_URL` | Variable | The address of the deployed factory, the same as `BETTER_AUTH_URL`. | |
 | `ACCEPTANCE_NIGHTLY` | Variable | Set it to `true` to run the nightly schedule. Optional, and it also needs `ACCEPTANCE_ENABLED`. | |
 | `ACCEPTANCE_NIGHTLY_SCENARIOS` | Variable | The scenarios the nightly run starts, separated by spaces. Optional. The default is `harnesses`. | |
 
 A dry run from **Run workflow** needs none of these.
+
+The cells `crash-sandbox-stop` and `crash-sandbox-terminate` read or delete a real sandbox, so they also need `VERCEL_TOKEN`, `VERCEL_TEAM_ID`, `VERCEL_PROJECT_ID` and `FACTORY_SANDBOX_IMAGE`. The GitHub workflow does not pass these, so run those two cells from your own machine, and delete the token after.
 
 ## Demo repo preconditions
 
@@ -57,8 +60,8 @@ Do these once. The kit checks the fixture workflow and fails with a message that
 2. The repo's recipe is merged, so its onboarding is `Ready.` on **Repositories**.
 3. The repo's policy on **Repositories** has **Autonomy** set to `Auto` and **Require Bugbot review** off. The factory merges on its own only at `Auto`.
 4. The repo has a pull request CI check that passes on a one-line change. Without CI the factory hands the PR to a human (`No CI ran on this repo`).
-5. **Connect** has a working credential for each harness: Claude, Codex, Cursor and Grok. A harness with no credential fails its job with `failed_not_connected`.
-6. **Settings** allows at least 4 running jobs. With the default of 3, the fourth harness job waits for a free slot and the run takes longer.
+5. Claude and Codex each have a credential: `AI_GATEWAY_API_KEY` in the deployment serves both, or each has a connection under **Settings**, **Harnesses**. A harness with no credential fails its job with `failed_not_connected`.
+6. **Settings** allows at least 2 running jobs, and no other job runs.
 7. The fixture workflow below is on the default branch.
 
 ### Fixture workflow for the revert check
@@ -88,38 +91,35 @@ It runs only on a push to `main`, so a pull request that adds the sentinel passe
 
 ## §9.1 Crash suite
 
-The crash matrix kills one part of the deployed factory while a job runs, then checks that the job still merges exactly once. Each cell of the matrix is a scenario named `crash-<component>-<point>`. The matrix is data in `apps/workflows/scripts/acceptance/crash.ts`, and one runner executes every cell. `apps/workflows/src/crash-suite.test.ts` still runs every crash point in-process under `pnpm test`, with no Render account.
+The crash matrix kills one part of the deployed factory while a job runs, then checks that the job still merges exactly once. Each cell of the matrix is a scenario named `crash-<component>-<point>`. The matrix is data in `packages/pipeline/scripts/acceptance/crash.ts`, and one runner executes every cell. `packages/pipeline/src/crash-suite.test.ts` still runs every crash point in-process under `pnpm test`, with no Vercel account.
 
 ### The matrix
 
 | Component | Cell | How the kit kills it |
 |---|---|---|
-| `runTurn` task | `crash-task-after-reserve` | `smokeTurn` passes `crashAt: after-reserve`, and the run sends itself `SIGKILL` there. |
+| `runTurn` task | `crash-task-after-reserve` | `smokeTurn` passes `crashAt: after-reserve`, and the function that runs the slice sends itself `SIGKILL` there. |
 | `runTurn` task | `crash-task-after-create` | The same, at `after-create`. |
 | `runTurn` task | `crash-task-after-attach` | The same, at `after-attach`. |
 | `runTurn` task | `crash-task-after-turn-started` | The same, at `after-turn-started`. |
 | `runTurn` task | `crash-task-after-driver-start` | The same, at `after-driver-start`. |
 | `runTurn` task | `crash-task-after-turn-ended` | The same, at `after-turn-ended`. |
 | `runTurn` task | `crash-task-ingest-after-commit-seq5` | The same, at `ingest-after-commit@seq5`, in the one ingest batch that commits line 5. |
-| `runTurn` task | `crash-task-cancel-run` | When the turn is running, the kit cancels its `runTurn` run with the Render API. Render does not retry a cancelled run, so reconcile must revive the turn. |
+| `runTurn` task | `crash-task-cancel-run` | When the turn is running, the kit cancels its `runTurn` run over the ops route. A cancelled run starts no further slice and is not retried, so the reactor must revive the turn. |
 | `runCommand` task | `crash-command-before-exec` | The kit takes the job over and waits until no turn is live. It runs `echo acceptance-crash-check` with `crashAt: before-exec` and checks that the command ended `lost`, which only the reactor writes for a run that died without its end. It then runs `git status --short` and hands the job back. |
 | `runCommand` task | `crash-command-after-exit` | The same, with `crashAt: after-exit`. |
 | `runCommand` task | `crash-command-after-output-commit-seq1` | The same, with `crashAt: after-output-commit@seq1`, after the commit that stores the first output chunk. |
-| Web service | `crash-web-implementing` | When the job is at `implementing` or `verifying`, the kit restarts `factory-web` with the Render API. The agent reports these stages and can leave them within seconds, so the kit reads `jobState` every 5 seconds for this step. |
-| Web service | `crash-web-mid-turn` | The same, while the turn is running. |
-| Web service | `crash-web-pr` | The same, once the job's PR is open. |
-| Sandbox | `crash-sandbox-suspend` | The kit takes the job over, waits until no turn is live, and waits until Render reports the idle sandbox as `suspended`. Then it hands the job back, and the next turn resumes the sandbox. |
-| Sandbox | `crash-sandbox-terminate` | While the turn is running, the kit terminates its sandbox with the Render API. The turn ends `failed_sandbox` and the job fails. The kit then retries the job with `smokeRetry`, and the new attempt must merge. |
+| Sandbox | `crash-sandbox-stop` | The kit takes the job over and waits until no turn is live. The factory then stops the idle sandbox itself, and the kit waits until the sandbox reads as stopped. Then it hands the job back, and the next turn starts the sandbox again with its files. |
+| Sandbox | `crash-sandbox-terminate` | While the turn is running, the kit deletes its sandbox with the Vercel Sandbox API. The turn ends `failed_sandbox` and the job fails. The kit then retries the job with `smokeRetry`, and the new attempt must merge. |
 
-The task cells cover every point in `apps/workflows/src/turn/crash.ts` that a self-kill can hit. A Render retry reaches the other points again with the same arguments, so a self-kill there would kill every retry too. A test in `crash.test.ts` fails when a new point that a self-kill can hit has no cell.
+The task cells cover every point in `packages/pipeline/src/turn/crash.ts` that a self-kill can hit. A retry reaches the other points again with the same arguments, so a self-kill there would kill every retry too. A test in `crash.test.ts` fails when a new point that a self-kill can hit has no cell.
 
-The Render API has no call that suspends a sandbox. A sandbox suspends only after 15 idle minutes, so the suspend cell holds the job with a takeover until that happens.
+No cell restarts the dashboard. It has no process of its own to restart: a function that dies is replaced at the next request, and the live page connects again.
 
 Every cell except `crash-sandbox-terminate` runs `auditTurn` on each ended turn of the current attempt once the PR is open. The audit compares the turn's log file with its event stream, and it needs the sandbox. The factory releases the sandbox when the job merges. If the job merges before the audit reads the sandbox, the kit logs `AUDIT SKIPPED` for that turn and goes on. Any other audit failure fails the cell and lists every failed check. The terminate cell has no audit, because its sandbox is gone.
 
-A task cell also checks that the kill fired. The check passes when the first `runTurn` run took more than one attempt, or when the turn was revived. Without it, a crash point that never fires would pass. The kit saves that run's id in the `--state` file, so a resumed run can still check it.
+A task cell also checks that the kill fired. The check passes when the first `runTurn` run took more than one attempt, or when the turn is past generation 1. Without it, a crash point that never fires would pass. The kit saves that run's id in the `--state` file, so a resumed run can still check it.
 
-The cells that fault a running turn, `crash-task-cancel-run`, `crash-web-mid-turn` and `crash-sandbox-terminate`, give the agent `sleep 120` as its first command, so the turn runs long enough for a 30-second poll to see it. The cancel and terminate faults aim at the run or sandbox of the turn the triggering read saw. Just before the fault, the kit reads `jobState` again. If that turn is no longer running, the cell fails as `inconclusive` and nothing is hit. After a cancel, the kit reads the run from Render, and the cell fails as `inconclusive` unless the run is `canceled`.
+The cells that fault a running turn, `crash-task-cancel-run` and `crash-sandbox-terminate`, give the agent `sleep 120` as its first command, so the turn runs long enough for a 30-second poll to see it. The cancel and terminate faults aim at the run or sandbox of the turn the triggering read saw. Just before the fault, the kit reads `jobState` again. If that turn is no longer running, the cell fails as `inconclusive` and nothing is hit. After a cancel, the kit reads the run again, and the cell fails as `inconclusive` unless the run is `canceled`.
 
 ### Before a crash run
 
@@ -130,7 +130,7 @@ A task cell passes `crashAt` to the turn that `smokeTurn` starts. When no slot i
 Print the plan. A dry run needs no secret and no opt-in:
 
 ```sh
-pnpm exec tsx apps/workflows/scripts/acceptance/cli.ts run 'crash-*' --dry-run
+pnpm exec tsx packages/pipeline/scripts/acceptance/cli.ts run 'crash-*' --dry-run
 ```
 
 A trailing `*` selects every scenario whose name starts with what comes before it, so `crash-task-*` selects the task cells. Quote the pattern so the shell does not expand it.
@@ -138,48 +138,48 @@ A trailing `*` selects every scenario whose name starts with what comes before i
 A crash cell needs two opt-ins, `--i-understand-this-costs-money` and `ACCEPTANCE_CRASH=1`. The kit refuses a crash cell that has only one of them. Run one cell:
 
 ```sh
-ACCEPTANCE_CRASH=1 pnpm exec tsx apps/workflows/scripts/acceptance/cli.ts run crash-task-after-attach --i-understand-this-costs-money
+ACCEPTANCE_CRASH=1 pnpm exec tsx packages/pipeline/scripts/acceptance/cli.ts run crash-task-after-attach --i-understand-this-costs-money
 ```
 
 Run all cells, one after another:
 
 ```sh
-ACCEPTANCE_CRASH=1 pnpm exec tsx apps/workflows/scripts/acceptance/cli.ts run 'crash-*' --i-understand-this-costs-money
+ACCEPTANCE_CRASH=1 pnpm exec tsx packages/pipeline/scripts/acceptance/cli.ts run 'crash-*' --i-understand-this-costs-money
 ```
 
 In GitHub, start **Acceptance** with **Run workflow**. Set **scenarios** to crash names or prefixes, check **crash**, and clear **dry_run**. The `crash` job sets `ACCEPTANCE_CRASH=1` and fails at once when a name does not start with `crash-`. The `live` job never runs crash cells, because it does not set `ACCEPTANCE_CRASH`, and it does not start when **crash** is checked. The nightly schedule never runs crash cells. A GitHub job stops after 350 minutes and the kit runs cells one at a time, so start about four cells per run and cover the matrix across several runs.
 
-**Try a self-kill locally.** The local factory from the verify skill registers `runTurn` with the same retry policy as Render, and its `runTurn` honors `crashAt`. Locally a turn ends at `waiting`, so stop after step 2, the check that the kill fired:
+**Try a self-kill locally.** The local factory from the verify skill registers `runTurn` with the same retry policy as the deployed one, and its `runTurn` honors `crashAt`. Locally a turn ends at `waiting`, so stop after step 2, the check that the kill fired:
 
 ```sh
-ACCEPTANCE_CRASH=1 pnpm exec tsx apps/workflows/scripts/acceptance/cli.ts run crash-task-after-turn-started --local --stop-after 2
+ACCEPTANCE_CRASH=1 pnpm exec tsx packages/pipeline/scripts/acceptance/cli.ts run crash-task-after-turn-started --local --stop-after 2
 ```
 
-The local factory has no reconcile task, no Render services, and no Render sandboxes. It cannot revive a cancelled run, restart a web service, or suspend or terminate a sandbox, so only the self-kill task cells run there.
+The local factory has no real sandboxes to stop or delete, so the sandbox cells do not run there.
 
 ### Cost and pass criteria
 
-- **Cost.** Each cell is one small job. The 16 cells are 16 jobs, plus one retry attempt for `crash-sandbox-terminate`, one command pair for each command cell, and about 15 idle minutes of a suspended sandbox for `crash-sandbox-suspend`. A restart of `factory-web` takes the dashboard and the model proxy down for about a minute, so agent calls in flight fail and the owner's dashboard stops. Do not run crash cells while anyone uses the factory for real work.
+- **Cost.** Each cell is one small job. Each cell adds one job, plus one retry attempt for `crash-sandbox-terminate` and one command pair for each command cell. Do not run crash cells while anyone uses the factory for real work.
 - **Time.** About 30 to 90 minutes per cell. The PR must open within 2 hours, and the merge must follow within 2 more hours.
 - **Pass.** Every job reaches `merged` with its PR merged on GitHub. No job has a second PR on a branch, a second factory comment on its PR, or a second merged PR. Every audit that ran passed. Every task cell shows that its kill fired.
 
 ### advanceJob crash points
 
-The points in `apps/workflows/src/job/crash.ts` (`after-dispatch`, `after-revive-pr`, `after-release`, `after-cancel-run`, `after-control-upload`, `before-github-merge`, `after-github-merge`, `after-revert-created`, `after-close-comment`, `after-source-note` and `after-source-mark`) do not run live. `crash-suite.test.ts` covers each of them in-process. `smokeRetry` already passes a `crashAt` to the `advanceJob` runs that its retry intent starts, so a cell could kill those runs on a failed job, for example at `after-dispatch` when the new attempt starts its first turn. The merge, revert, stop and source note points run in `advanceJob` runs that reconcile or a webhook starts, and no operator task passes them a `crashAt`. A live cell for those points needs an operator task that starts `advanceJob` with a `crashAt` on a job whose next step is that effect, for example a job whose CI just passed for `before-github-merge`.
+The points in `packages/pipeline/src/job/crash.ts` (`after-dispatch`, `after-revive-pr`, `after-release`, `after-cancel-run`, `after-control-upload`, `before-github-merge`, `after-github-merge`, `after-revert-created`, `after-close-comment`, `after-source-note` and `after-source-mark`) do not run live. `crash-suite.test.ts` covers each of them in-process. `smokeRetry` already passes a `crashAt` to the `advanceJob` runs that its retry intent starts, so a cell could kill those runs on a failed job, for example at `after-dispatch` when the new attempt starts its first turn. The merge, revert, stop and source note points run in `advanceJob` runs that reconcile or a webhook starts, and no operator task passes them a `crashAt`. A live cell for those points needs an operator task that starts `advanceJob` with a `crashAt` on a job whose next step is that effect, for example a job whose CI just passed for `before-github-merge`.
 
 ## §9.2 Webhook chaos
 
-A test in the normal CI suite covers this item. It runs under `pnpm test` with no Render account and no spend, and covers duplicate, out-of-order and missing GitHub deliveries.
+A test in the normal CI suite covers this item. It runs under `pnpm test` with no Vercel account and no spend, and covers duplicate, out-of-order and missing GitHub deliveries.
 
-## §9.3 All four harnesses
+## §9.3 Both harnesses
 
 ```sh
-pnpm exec tsx apps/workflows/scripts/acceptance/cli.ts run harnesses --i-understand-this-costs-money
+pnpm exec tsx packages/pipeline/scripts/acceptance/cli.ts run harnesses --i-understand-this-costs-money
 ```
 
-The scenario starts one job per harness. Each job adds one line to its own file, `acceptance/<harness>.md`, so the four PRs never conflict.
+The scenario starts one job per harness. Each job adds one line to its own file, `acceptance/<harness>.md`, so the two PRs never conflict.
 
-- **Cost.** Four small jobs: one sandbox each for the length of its job, and the model tokens of a one-line change. The **Spend** page shows the real amount after the run.
+- **Cost.** Two small jobs: one sandbox each for the length of its job, and the model tokens of a one-line change. The **Spend** page shows the real amount after the run.
 - **Time.** About 30 to 60 minutes. Each merge waits up to 90 minutes.
 - **Pass.** Every job's stage is `merged` and its PR is merged on GitHub. No job has a second PR on the same branch, a second factory comment on its PR, or a second merged PR. A factory comment is one written by a GitHub App bot that carries the job's marker, so a person who quotes the marker does not count.
 
@@ -192,14 +192,14 @@ The kit finds the answer turn as the latest turn of kind `answer` in `jobState`.
 **Run it locally.** Start the local factory from the verify skill and load `.verify/current/env`. Locally the first turn always ends at `waiting` with a question, and no job merges, so stop after step 5.
 
 ```sh
-pnpm exec tsx apps/workflows/scripts/acceptance/cli.ts run wait-resume --local --wait 1m --stop-after 5
+pnpm exec tsx packages/pipeline/scripts/acceptance/cli.ts run wait-resume --local --wait 1m --stop-after 5
 ```
 
 To try a split run locally, give the park more time than the deadline. The first command exits 3. A `resume` before the park ends exits 75, and a `resume` after it passes.
 
 ```sh
-pnpm exec tsx apps/workflows/scripts/acceptance/cli.ts run wait-resume --local --wait 3m --deadline 1m --state wait.json --stop-after 5
-pnpm exec tsx apps/workflows/scripts/acceptance/cli.ts resume --state wait.json --local --stop-after 5
+pnpm exec tsx packages/pipeline/scripts/acceptance/cli.ts run wait-resume --local --wait 3m --deadline 1m --state wait.json --stop-after 5
+pnpm exec tsx packages/pipeline/scripts/acceptance/cli.ts resume --state wait.json --local --stop-after 5
 ```
 
 **Run it in CI.** A GitHub job runs for at most 6 hours, so the 24-hour wait spans two runs.
@@ -210,14 +210,14 @@ pnpm exec tsx apps/workflows/scripts/acceptance/cli.ts resume --state wait.json 
 
 The artifact is kept for 7 days, so resume within that time.
 
-- **Cost.** One small job. The sandbox suspends after 15 idle minutes, so the wait costs almost nothing. The answer starts one more turn in the same sandbox.
+- **Cost.** One small job. The factory stops the sandbox when the turn ends, so the wait costs almost nothing. The answer starts one more turn in the same sandbox.
 - **Time.** 24 hours of waiting, plus about 30 to 60 minutes of work across both runs.
 - **Pass.** The question opens within 30 minutes. After the answer, the answer turn has the same `sessionId` as the turn that asked and `resumed: true` within 30 minutes. The job reaches `merged` with its PR merged on GitHub, and nothing is duplicated.
 
 ## §9.5 Takeover
 
 ```sh
-pnpm exec tsx apps/workflows/scripts/acceptance/cli.ts run takeover --i-understand-this-costs-money
+pnpm exec tsx packages/pipeline/scripts/acceptance/cli.ts run takeover --i-understand-this-costs-money
 ```
 
 The scenario steers the live turn, takes the job over as the owner, runs `git status --short` in the sandbox, hands the job back, and waits for the merge.
@@ -229,7 +229,7 @@ The scenario steers the live turn, takes the job over as the owner, runs `git st
 ## §9.6 Revert
 
 ```sh
-pnpm exec tsx apps/workflows/scripts/acceptance/cli.ts run revert --i-understand-this-costs-money
+pnpm exec tsx packages/pipeline/scripts/acceptance/cli.ts run revert --i-understand-this-costs-money
 ```
 
 The scenario first checks that the fixture workflow is on the default branch and that `ACCEPTANCE_BREAK_MAIN` is not. It then files a job that adds `ACCEPTANCE_BREAK_MAIN` at the repo root.
@@ -242,44 +242,26 @@ If an earlier run left `ACCEPTANCE_BREAK_MAIN` on the default branch, for exampl
 
 ## §9.7 Fresh deploy
 
-This item is a timed, manual run by the owner, because it starts from a Render account with nothing on it. It uses only the browser.
+This item is a manual run by the owner, on a Vercel team and a Neon project that have never held this factory. It follows [deployment.md](deployment.md) and nothing else, so it also proves that guide.
 
-**Before you start the clock**
+**Before you start**
 
-1. Use a Render account that has never held this factory, and a GitHub account you control.
-2. Create a Render API key in Render account settings.
-3. Create a GitHub OAuth app with Homepage URL `https://example.com` and callback URL `https://example.com/api/auth/callback/github`. Copy its client ID and generate a client secret. Create a Nylas API key, and check that the sending domain is verified in Nylas.
-4. Have an Anthropic API key ready, or a credential for another harness.
-5. Have a test repo on that GitHub account with a pull request CI check.
+1. Read [deployment.md](deployment.md) once, to the end.
+2. Have ready: a Vercel Pro team, a Neon account, a GitHub account, a mail domain in Nylas, and a test repo with a pull request CI check.
 
-**Timed run.** Start a stopwatch at step 6. Each step records a time when it says so.
+**Run.** Write down the time at each mark.
 
-6. Open the README on GitHub and click **Deploy to Render**. Record T0.
-7. Check that Render asks for exactly seven values, once each: `RENDER_API_KEY`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `FACTORY_OWNER_EMAIL`, `NYLAS_API_KEY`, `EMAIL_FROM` and `ANTHROPIC_API_KEY`. No field asks for a URL or a repo.
-8. Click **Deploy Blueprint**. Check that Render creates `factory-db`, `factory-web`, `factory-workflows` and `factory-reconcile`, and no Key Value instance.
-9. When `factory-web` has its URL, copy it, and add `BETTER_AUTH_URL` with that URL to the service's environment. The dashboard does not start without it. When `factory-web` is **Live**, record T1.
-10. Open `factory-workflows`, then **Environment**. Check that `RENDER_API_KEY` comes from `factory-web` and that you typed nothing there.
-11. On GitHub, set the OAuth app's Homepage URL to the dashboard URL and its callback URL to `<URL>/api/auth/callback/github`.
-12. Open the dashboard URL and sign in as the owner with the code mailed to `FACTORY_OWNER_EMAIL`. Record T2.
-13. Open **Setup** in the header and follow it, starting with **Connect your GitHub account**. On **GitHub App**, create the App and install it on the test repo. The **Webhook** card turns from **Waiting for the first delivery** to **Working** once GitHub's first delivery arrives. If it never does, check **Active** in the App's settings and click **Reset webhook**, then read the `factory-workflows` logs.
-14. On **Health**, check that the **Base sandbox snapshot** row leaves **Not started** within about 2 minutes of the first deploy and reaches **Ready**. Record T3.
-15. Open **Repositories** and click **Add** next to the test repo. The factory reads the repo. If it has no recipe, the factory files an onboarding job that writes one.
-16. File a job for the test repo with the form on the dashboard home. When its timeline shows the first live agent event, record T4.
+3. Start step 1 of the guide. Record T0.
+4. Follow the guide. When the live sandbox test of step 8 passes, record T1.
+5. When the first production deployment is ready, record T2.
+6. Sign in as the owner and follow **Setup** to the end. Record T3.
+7. File a job for the test repo with the form on the dashboard home. When its timeline shows the first live agent event, record T4.
+8. Do the checks of step 11 of the guide.
 
 **Pass criteria**
 
-- T4 minus T0 is 15 minutes or less.
-- No step used a CLI or a terminal.
-- You typed each value into Render once, and nothing into `factory-workflows` or `factory-reconcile`.
-- The job reached a running turn with no `no_snapshot` failure.
+- The job reached a running turn, and then a pull request.
+- Every check of step 11 passed.
+- The guide was enough. Each step where you had to look at the code, guess or ask is a fault in the guide: fix it in the same change.
 
-**Record.** Note T0 to T4, the build time of each service, the snapshot build time (T3 minus T1), and any step that needed a retry. If the run takes longer than 15 minutes, look at T3 minus T1 first, because the snapshot build installs four agent CLIs.
-
-**Owner checklist**
-
-- [ ] The factory repo is public, so the Deploy button works.
-- [ ] A fresh Render account, a GitHub account, and a test repo with CI are ready.
-- [ ] The OAuth app exists with placeholder URLs.
-- [ ] The Nylas API key and a verified sending domain are ready.
-- [ ] A stopwatch runs from step 6.
-- [ ] T0 to T4 and the pass criteria are written down with the date and the factory commit.
+**Record.** Note T0 to T4, the date, the factory commit and each step that needed a second try.

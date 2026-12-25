@@ -1,9 +1,9 @@
 import { describe, expect, test } from "@factory/testing/test";
-import { awakeSeconds, awakeWindows, type ClockFact, type ClockKey, clockWith, computeSeconds, meteringOf, modelSpendOf, NO_SANDBOX_CLOCK, reportedTokens, type SandboxClock, settledAwake, type TurnTokens } from "./usage";
+import { awakeSeconds, awakeWindows, type ClockFact, type ClockKey, clockWith, computeSeconds, meteringOf, modelSpendOf, NO_SANDBOX_CLOCK, reportedTokens, SANDBOX_BILLING, type SandboxClock, settledAwake, type TurnTokens } from "./usage";
 
 const tokens: TurnTokens = { input: 1200, output: 300, cacheRead: 50, cacheWrite: 0 };
 const MIN = 60_000;
-const TAIL = 15 * MIN;
+const TAIL = SANDBOX_BILLING.idleTailMs;
 const clockOf = (facts: ClockFact[]): SandboxClock => facts.reduce(clockWith, NO_SANDBOX_CLOCK);
 const turn = (key: ClockKey, from: number, to: number | null): ClockFact[] => [{ kind: "began", key, at: from, sandbox: "job" }, ...(to === null ? [] : [{ kind: "ended" as const, key, at: to }])];
 
@@ -51,13 +51,13 @@ describe("computeSeconds", () => {
   });
 
   test("overlapping work counts once, and a gap longer than the tail is asleep", () => {
-    const clock = clockOf([...turn("turn:a", t0, t0 + 10 * MIN), ...turn("command:c", t0 + 20 * MIN, t0 + 21 * MIN), ...turn("turn:b", t0 + 60 * MIN, t0 + 70 * MIN)]);
-    expect(computeSeconds(clock, t0 + 120 * MIN)).toBe((36 * MIN + 25 * MIN) / 1000);
+    const clock = clockOf([...turn("turn:a", t0, t0 + 10 * MIN), ...turn("command:c", t0 + 8 * MIN, t0 + 11 * MIN), ...turn("turn:b", t0 + 60 * MIN, t0 + 70 * MIN)]);
+    expect(computeSeconds(clock, t0 + 120 * MIN)).toBe((11 * MIN + TAIL + 10 * MIN + TAIL) / 1000);
   });
 
   test("running work and the tail stop at now", () => {
     expect(computeSeconds(clockOf(turn("turn:a", t0, null)), t0 + 7 * MIN)).toBe((7 * MIN) / 1000);
-    expect(computeSeconds(clockOf(turn("turn:a", t0, t0 + MIN)), t0 + 3 * MIN)).toBe((3 * MIN) / 1000);
+    expect(computeSeconds(clockOf(turn("turn:a", t0, t0 + MIN)), t0 + 2 * MIN)).toBe((2 * MIN) / 1000);
   });
 
   test("termination cuts the tail", () => {
@@ -67,19 +67,19 @@ describe("computeSeconds", () => {
 
   test("a checks run is its own sandbox: it adds its length with no tail, even while the job sandbox is awake", () => {
     const clock = clockOf([...turn("turn:a", t0, t0 + 10 * MIN), { kind: "began", key: "checks:abc", at: t0 + 2 * MIN, sandbox: "checks" }, { kind: "ended", key: "checks:abc", at: t0 + 4 * MIN }]);
-    expect(computeSeconds(clock, t0 + 60 * MIN)).toBe((25 * MIN + 2 * MIN) / 1000);
+    expect(computeSeconds(clock, t0 + 60 * MIN)).toBe((10 * MIN + TAIL + 2 * MIN) / 1000);
   });
 
   test("a replayed start keeps the first one, and an end with no start is ignored", () => {
     const clock = clockOf([...turn("turn:a", t0, null), { kind: "began", key: "turn:a", at: t0 + 30 * MIN, sandbox: "job" }, { kind: "ended", key: "turn:a", at: t0 + 40 * MIN }, { kind: "ended", key: "turn:x", at: t0 }]);
-    expect(computeSeconds(clock, t0 + 120 * MIN)).toBe((55 * MIN) / 1000);
+    expect(computeSeconds(clock, t0 + 120 * MIN)).toBe((40 * MIN + TAIL) / 1000);
   });
 
   test("a period that starts mid-clock counts only the awake time after its start", () => {
     const clock = clockOf([...turn("turn:a", t0, t0 + 10 * MIN), { kind: "began", key: "checks:abc", at: t0 + 2 * MIN, sandbox: "checks" }, { kind: "ended", key: "checks:abc", at: t0 + 4 * MIN }]);
-    expect(awakeSeconds(awakeWindows(clock), t0 + 60 * MIN, t0 + 3 * MIN)).toBe((22 * MIN + MIN) / 1000);
+    expect(awakeSeconds(awakeWindows(clock), t0 + 60 * MIN, t0 + 3 * MIN)).toBe((7 * MIN + TAIL + MIN) / 1000);
     expect(awakeSeconds(awakeWindows(clock), t0 + 60 * MIN, t0 + 30 * MIN), "the tail ended before the period").toBe(0);
-    expect(awakeSeconds(awakeWindows(clock), t0 + 20 * MIN, t0 + 15 * MIN), "a period that ends early cuts the tail").toBe((5 * MIN) / 1000);
+    expect(awakeSeconds(awakeWindows(clock), t0 + 11 * MIN, t0 + 5 * MIN), "a period that ends early cuts the tail").toBe((6 * MIN) / 1000);
   });
 
   test("an empty clock is zero", () => {

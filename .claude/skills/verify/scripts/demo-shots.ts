@@ -1,8 +1,8 @@
 /**
  * Takes the README screenshots of a run that demo-seed.ts filled: each page at 1440×900, scale 2, in the light and the
  * dark theme, into docs/images/. Then cuts docs/images/live-run.gif from the hero's recorded stream.
- *   bun .claude/skills/verify/scripts/demo-shots.ts [name…]     only the named shots, e.g. hero diff
- * The local factory runs no reconcile cron and its GitHub is a fake, so it records the readings the cron and GitHub's
+ *   node --import tsx .claude/skills/verify/scripts/demo-shots.ts [name…]     only the named shots, e.g. hero diff
+ * The local factory polls no source and its GitHub is a fake, so it records the readings the cron and GitHub's
  * webhook would have left, the way checks/health.ts does, before it shoots /health.
  */
 import { createDatabase, recordHeartbeat } from "@factory/db";
@@ -87,7 +87,7 @@ async function healthReadings(served: Awaited<ReturnType<typeof serveFakeGitHub>
   const database = createDatabase(env.DATABASE_URL_UNPOOLED ?? "", 1);
   try {
     const now = new Date();
-    await recordHeartbeat(database.db, { name: "sweep", detail: { listed: 9, group: { state: "counted", inGroup: 9, limit: 40 }, swept: {} } }, now);
+    await recordHeartbeat(database.db, { name: "sweep", detail: { listed: 9, swept: {} } }, now);
     await recordHeartbeat(database.db, { name: "reconcile", detail: [{ name: "kicks", state: "ran" }, { name: "sweep", state: "ran" }, { name: "poll", state: "ran" }] }, now);
   } finally {
     await database.end();

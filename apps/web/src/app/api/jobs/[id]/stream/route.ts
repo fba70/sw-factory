@@ -7,6 +7,7 @@ import { db, hub } from "../../../../../services";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 800;
 
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }): Promise<Response> {
   return streamJob(request, (await params).id, {

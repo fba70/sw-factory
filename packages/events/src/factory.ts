@@ -98,7 +98,7 @@ export const sandboxReserved = defineEvent("attempt", "sandbox.reserved", 1, z.s
 
 const credential = z.enum(CREDENTIAL_SOURCES);
 
-export const sandboxAttached = defineEvent("attempt", "sandbox.attached", 1, z.strictObject({ name: sandboxName, sandbox_id: SandboxId, snapshot_id: SnapshotId, credential: credential.optional() }));
+export const sandboxAttached = defineEvent("attempt", "sandbox.attached", 1, z.strictObject({ name: sandboxName, sandbox_id: SandboxId, snapshot_id: SnapshotId.nullable(), credential: credential.optional() }));
 
 export const workspacePrepared = defineEvent(
   "attempt",
@@ -588,7 +588,7 @@ export const identityLinked = defineEvent(
 );
 
 /**
- * The owner confirms on /setup/encryption-key that they saved FACTORY_ENCRYPTION_KEY outside Render, on `account:<user id>`.
+ * The owner confirms on /setup/encryption-key that they saved FACTORY_ENCRYPTION_KEY outside the platform, on `account:<user id>`.
  * It names no part of the key. Once per factory: key `key_backup.confirmed`.
  */
 export const keyBackupConfirmed = defineEvent("account", "key_backup.confirmed", 1, z.strictObject({ by: ActorId, request_id: z.uuid() }));

@@ -1,4 +1,4 @@
-import { API_KEY_LIMITS, HARNESS_IDS, type HarnessId, LLM_TOKEN_PATTERN, type LoginProviderId, SETUP_TOKEN_PATTERN, TurnId } from "@factory/core";
+import { API_KEY_LIMITS, HARNESS_IDS, type HarnessId, type LoginProviderId, SETUP_TOKEN_PATTERN, TurnId } from "@factory/core";
 import { ID_MAX, MODEL_MAX, PrRequest, StageReport, TEXT_MAX } from "@factory/events";
 import { createHash } from "node:crypto";
 import { dirname } from "node:path";
@@ -38,6 +38,8 @@ export interface TurnPaths {
   acp: string;
   changes: string;
   screenshots: string;
+  /** Exists once `sweep` has cleared the agent user's processes for this turn, so `start` leaves the ones begun since. */
+  swept: string;
 }
 
 export const turnsDir = (root: string) => `${root}/turns`;
@@ -59,6 +61,7 @@ export function turnPaths(root: string, turn: TurnId): TurnPaths {
     acp: `${dir}/acp.jsonl`,
     changes: `${dir}/changes.json`,
     screenshots: `${dir}/screenshots.json`,
+    swept: `${dir}/swept`,
   };
 }
 
@@ -66,7 +69,7 @@ export const screenshotDir = (checkout: string, turn: TurnId) => `${dirname(chec
 
 export const CREDS_ROOT = "/factory/creds";
 
-export const LOGIN_FILES: { readonly [P in LoginProviderId]: string } = { codex: "auth.json", cursor: "cursor/auth.json", grok: "auth.json" };
+export const LOGIN_FILES: { readonly [P in LoginProviderId]: string } = { codex: "auth.json" };
 
 const loginFilePath = (credsRoot: string, provider: LoginProviderId) => `${credsRoot}/${provider}/${LOGIN_FILES[provider]}`;
 
@@ -80,7 +83,8 @@ export const readLoginFileCommand = (credsRoot: string, provider: LoginProviderI
   `${user ? `runuser -u ${quote(user)} -- ` : ""}sh -c '[ -f "$1" ] || exit ${LOGIN_FILE_ABSENT}; head -c ${LOGIN_TEXT_MAX + 1} "$1"' sh ${quote(loginFilePath(credsRoot, provider))}`;
 
 export const TurnAuth = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("proxy"), base_url: z.url({ protocol: /^https?$/ }), token: z.string().regex(new RegExp(`^${LLM_TOKEN_PATTERN.source}$`), "expected a turn token") }),
+  /** Vercel AI Gateway. The sandbox's firewall adds the key outside the sandbox, so a turn holds none. */
+  z.strictObject({ kind: z.literal("gateway") }),
   z.strictObject({ kind: z.literal("api_key"), value: z.string().min(API_KEY_LIMITS.min).max(API_KEY_LIMITS.max) }),
   z.strictObject({ kind: z.literal("file"), text: LoginText }),
   z.strictObject({ kind: z.literal("oauth_token"), value: z.string().max(API_KEY_LIMITS.max).regex(SETUP_TOKEN_PATTERN, "expected a claude setup-token token") }),
@@ -88,10 +92,8 @@ export const TurnAuth = z.discriminatedUnion("kind", [
 export type TurnAuth = z.infer<typeof TurnAuth>;
 
 export const AUTH_KINDS: { readonly [H in HarnessId]: readonly TurnAuth["kind"][] } = {
-  claude: ["proxy", "api_key", "oauth_token"],
-  codex: ["api_key", "file"],
-  cursor: ["api_key", "file"],
-  grok: ["api_key", "file"],
+  claude: ["gateway", "api_key", "oauth_token"],
+  codex: ["gateway", "api_key", "file"],
 };
 
 const TurnInputFields = z.strictObject({
@@ -140,7 +142,7 @@ export const fingerprintOf = (value: string): SecretFingerprint => ({ prefix: pr
  */
 export const SpentAuth = z.strictObject({
   kind: z.literal("spent"),
-  was: z.enum(["proxy", "api_key", "file", "oauth_token"]),
+  was: z.enum(["gateway", "api_key", "file", "oauth_token"]),
   secrets: z.array(SecretFingerprint).max(MAX_HANDED_SECRETS),
   login_sha256: Sha256.nullable(),
 });
@@ -178,9 +180,8 @@ export const secretValuesOf = (input: TurnInput | StoredTurnInput): string[] => 
 export function authSecretValues(auth: TurnAuth | SpentAuth): string[] {
   switch (auth.kind) {
     case "spent":
+    case "gateway":
       return [];
-    case "proxy":
-      return [auth.token];
     case "api_key":
     case "oauth_token":
       return [auth.value];

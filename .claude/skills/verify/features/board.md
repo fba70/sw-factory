@@ -11,7 +11,7 @@ The board is the `Board` layout of `/jobs` (`/jobs?view=board`). It shows every 
 - `board-live` moves a card between columns as the agent reports stages. Local.
 - `board-waiting` puts a job with an open question, or an interrupted job, in `Needs you`. A failed card gives its reason (`Stopped`). Local.
 - `board-failed` adds a `Failed` region once a job has failed, and puts the job there. Local, after a stop.
-- `board-archived` drops a merged or failed job once the retention task archives it, unless it still has an inbox item. The job page then shows `The job was archived and left the board.`, and after the prune only a summary card (`Its timeline was deleted on …`) with its turns and spend. Not reachable through the page locally: reconcile, which starts `retention`, is not registered, so `checks/retention.ts` calls the task function with a future `at` and settles the kept-sandbox wake by hand.
+- `board-archived` drops a merged or failed job once the retention task archives it, unless it still has an inbox item. The job page then shows `The job was archived and left the board.`, and after the prune only a summary card (`Its timeline was deleted on …`) with its turns and spend. Not reachable through the page locally: the local factory has no `reconcile` or `retention` task, so `checks/retention.ts` calls the task function with a future `at` and settles the kept-sandbox wake by hand.
 
 ## How to get to it (user POV)
 

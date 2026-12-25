@@ -47,7 +47,7 @@ jobs:
           SCENARIOS: ${{ inputs.scenarios }}
         run: |
           read -ra names <<< "$SCENARIOS"
-          pnpm exec tsx apps/workflows/scripts/acceptance/cli.ts run "${names[@]}" --dry-run
+          pnpm exec tsx packages/pipeline/scripts/acceptance/cli.ts run "${names[@]}" --dry-run
 
   live:
     if: >-
@@ -78,17 +78,17 @@ jobs:
         env:
           RESUME_FROM: ${{ github.event_name == 'workflow_dispatch' && inputs.resume_from || '' }}
           SCENARIOS: ${{ github.event_name == 'schedule' && (vars.ACCEPTANCE_NIGHTLY_SCENARIOS || 'harnesses') || inputs.scenarios }}
-          RENDER_API_KEY: ${{ secrets.ACCEPTANCE_RENDER_API_KEY }}
+          FACTORY_OPS_SECRET: ${{ secrets.ACCEPTANCE_FACTORY_OPS_SECRET }}
           ACCEPTANCE_GITHUB_TOKEN: ${{ secrets.ACCEPTANCE_GITHUB_TOKEN }}
           ACCEPTANCE_REPO: ${{ vars.ACCEPTANCE_REPO }}
-          FACTORY_WORKFLOW_SLUG: ${{ vars.FACTORY_WORKFLOW_SLUG }}
+          FACTORY_URL: ${{ vars.FACTORY_URL }}
         run: |
           set +e
           if [ -n "$RESUME_FROM" ]; then
-            pnpm exec tsx apps/workflows/scripts/acceptance/cli.ts resume --state acceptance-state.json --deadline 330m --i-understand-this-costs-money
+            pnpm exec tsx packages/pipeline/scripts/acceptance/cli.ts resume --state acceptance-state.json --deadline 330m --i-understand-this-costs-money
           else
             read -ra names <<< "$SCENARIOS"
-            pnpm exec tsx apps/workflows/scripts/acceptance/cli.ts run "${names[@]}" --state acceptance-state.json --deadline 330m --i-understand-this-costs-money
+            pnpm exec tsx packages/pipeline/scripts/acceptance/cli.ts run "${names[@]}" --state acceptance-state.json --deadline 330m --i-understand-this-costs-money
           fi
           code=$?
           set -e
@@ -130,12 +130,10 @@ jobs:
         env:
           SCENARIOS: ${{ inputs.scenarios }}
           ACCEPTANCE_CRASH: "1"
-          RENDER_API_KEY: ${{ secrets.ACCEPTANCE_RENDER_API_KEY }}
+          FACTORY_OPS_SECRET: ${{ secrets.ACCEPTANCE_FACTORY_OPS_SECRET }}
           ACCEPTANCE_GITHUB_TOKEN: ${{ secrets.ACCEPTANCE_GITHUB_TOKEN }}
           ACCEPTANCE_REPO: ${{ vars.ACCEPTANCE_REPO }}
-          FACTORY_WORKFLOW_SLUG: ${{ vars.FACTORY_WORKFLOW_SLUG }}
-          FACTORY_WEB_NAME: ${{ vars.FACTORY_WEB_NAME }}
-          RENDER_WORKSPACE_ID: ${{ vars.RENDER_WORKSPACE_ID }}
+          FACTORY_URL: ${{ vars.FACTORY_URL }}
         run: |
           read -ra names <<< "$SCENARIOS"
           if [ "${#names[@]}" -eq 0 ]; then
@@ -151,4 +149,4 @@ jobs:
                 ;;
             esac
           done
-          pnpm exec tsx apps/workflows/scripts/acceptance/cli.ts run "${names[@]}" --deadline 330m --i-understand-this-costs-money
+          pnpm exec tsx packages/pipeline/scripts/acceptance/cli.ts run "${names[@]}" --deadline 330m --i-understand-this-costs-money

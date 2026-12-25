@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { matchesAny } from "./globs";
-import type { BaseSnapshotBuildId, ProvisionHash, RepoFullName, SandboxGroupId } from "./ids";
+import type { ProvisionHash, RepoFullName } from "./ids";
 import { type Recipe, type RecipeHash, warmKeyOf } from "./recipe";
 
 export type SnapshotBuildStatus = "building" | "ready" | "failed" | "gone";
@@ -25,7 +25,7 @@ export function snapshotBuildState(newestFirst: readonly SnapshotBuildStatus[]):
 export type WarmSnapshotState = "none" | "building" | "ready" | "stale" | "failed";
 
 /**
- * `ready` is a ready snapshot on the current base, which jobs start from. `stale` is a ready one, never retired, on an older base,
+ * `ready` is a ready snapshot on the current agent image, which jobs start from. `stale` is a ready one, never retired, on an older image,
  * which jobs never start from. A build in flight or the newest failure shows first, whatever still serves meanwhile.
  * `none` means no usable snapshot at all, such as every build retired.
  */
@@ -34,12 +34,6 @@ export function warmSnapshotState({ newest, ready, stale }: { newest: SnapshotBu
   if (ready) return "ready";
   return stale ? "stale" : "none";
 }
-
-/** The hour lets a run that died before it wrote its row be retried once the platform's dedupe no longer returns it. */
-export const baseBuildKey = (hash: ProvisionHash, group: SandboxGroupId, priorBuilds: number, at: Date): string =>
-  `buildBaseSnapshot:${hash.slice(0, 12)}:${group}:${priorBuilds}:${Math.floor(at.getTime() / 3_600_000)}`;
-
-export const baseBuildAgainKey = (exhaustingBuild: BaseSnapshotBuildId): string => `buildBaseSnapshot:again:${exhaustingBuild}`;
 
 /** Names what a warm snapshot holds: sha256 over `warmKeyText`, computed outside core. */
 export const WarmKey = z.string().regex(/^[0-9a-f]{64}$/, "expected a sha256 hex digest").brand<"WarmKey">();
@@ -59,23 +53,21 @@ export const warmFileLines = (recipe: Recipe, tree: readonly TreeFile[]): string
     .sort();
 
 /**
- * Everything a warm snapshot depends on: the base it is built on, the group the platform restores it in, the recipe, and the
- * digest of its key files. `warmFiles` is that digest, or `truncated:<main sha>` when GitHub did not list main's whole
+ * Everything a warm snapshot depends on: the agent image it is built on, the recipe, and the digest of its key files. `warmFiles` is that digest, or `truncated:<main sha>` when GitHub did not list main's whole
  * tree, so such a repo's key moves with every main it is read at.
  */
 export interface WarmKeyParts {
   provisionHash: ProvisionHash;
-  groupId: SandboxGroupId;
   recipeHash: RecipeHash;
   warmFiles: string;
 }
 
-export const warmKeyText = (parts: WarmKeyParts): string => [`base ${parts.provisionHash}`, `group ${parts.groupId}`, `recipe ${parts.recipeHash}`, `files ${parts.warmFiles}`].join("\n");
+export const warmKeyText = (parts: WarmKeyParts): string => [`image ${parts.provisionHash}`, `recipe ${parts.recipeHash}`, `files ${parts.warmFiles}`].join("\n");
 
 export const truncatedWarmFiles = (mainSha: string): string => `truncated:${mainSha}`;
 
-/** As baseBuildKey: the hour lets a run that died before it wrote its row be started again. */
-export const warmBuildKey = (repo: RepoFullName, key: WarmKey, group: SandboxGroupId, priorBuilds: number, at: Date): string =>
-  `buildWarmSnapshot:${repo}:${key.slice(0, 12)}:${group}:${priorBuilds}:${Math.floor(at.getTime() / 3_600_000)}`;
+/** The hour lets a run that died before it wrote its row be started again once the platform's dedupe no longer returns it. */
+export const warmBuildKey = (repo: RepoFullName, key: WarmKey, priorBuilds: number, at: Date): string =>
+  `buildWarmSnapshot:${repo}:${key.slice(0, 12)}:${priorBuilds}:${Math.floor(at.getTime() / 3_600_000)}`;
 
 export const warmRebuildKey = (requestId: string): string => `buildWarmSnapshot:rebuild:${requestId}`;

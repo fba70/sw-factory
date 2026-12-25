@@ -1,6 +1,6 @@
 import { describe, expect, test } from "@factory/testing/test";
 import { globToRegExp } from "./globs";
-import { buildScript, buildStepOf, canonicalRecipe, logExcerpt, missingEnv, missingSecretsStep, parseCheckResults, parseRecipe, recipeEgress, SETUP_EXCERPT_MAX, redactSecrets, reservedEnvName, SecretValue, secretsFile, setupExcerpt, setupSecretNames } from "./recipe";
+import { buildScript, buildStepOf, canonicalRecipe, logExcerpt, missingEnv, missingSecretsStep, parseCheckResults, parseRecipe, recipeEgress, SETUP_EXCERPT_MAX, redactSecrets, reservedEnvName, SecretValue, secretsFile, setupExcerpt, setupSecretNames, startScript } from "./recipe";
 
 const valid = { system: ["libvips-dev"], runtimes: { node: "22", bun: "1.4.4" }, setup: ["bun install --frozen-lockfile"], checks: { test: "bun test", lint: "bun run lint" } };
 const parsed = parseRecipe(JSON.stringify(valid));
@@ -87,6 +87,20 @@ describe("recipeEgress", () => {
       "pypi.org",
       "release-assets.githubusercontent.com",
     ]);
+  });
+});
+
+describe("start", () => {
+  test("is an optional list of commands that is part of what the hash covers", () => {
+    const started = parseRecipe(JSON.stringify({ ...valid, start: ["bun run dev"] }));
+    expect(started.ok && started.recipe.start).toEqual(["bun run dev"]);
+    expect(started.ok && canonicalRecipe(started.recipe)).not.toBe(canonicalRecipe(recipe));
+    expect(parseRecipe(JSON.stringify({ ...valid, start: "bun run dev" }))).toMatchObject({ ok: false });
+    expect(parseRecipe(JSON.stringify({ ...valid, start: Array.from({ length: 11 }, () => "true") })).ok).toBe(false);
+  });
+
+  test("runs as the agent, in its home", () => {
+    expect(startScript(["npm run dev"], "/workspace/D1", { user: "runner" })).toContain("as_agent bash -c");
   });
 });
 

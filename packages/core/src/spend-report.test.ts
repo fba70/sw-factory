@@ -15,7 +15,7 @@ const at = (ms: number) => day1 + ms;
 
 const priced = (usd: number, over: Partial<SpendTurn> = {}): SpendTurn => ({ harness: "claude", model: null, repo: web, metering: { kind: "cost", usd, tokens }, endedAt: at(1000), ...over });
 const counted = (over: Partial<SpendTurn> = {}): SpendTurn => ({ harness: "codex", model: "gpt-6.2-sol", repo: api, metering: { kind: "tokens", tokens }, endedAt: at(1000), ...over });
-const unmetered = (over: Partial<SpendTurn> = {}): SpendTurn => ({ harness: "cursor", model: null, repo: api, metering: { kind: "not_metered" }, endedAt: at(1000), ...over });
+const unmetered = (over: Partial<SpendTurn> = {}): SpendTurn => ({ harness: "codex", model: null, repo: api, metering: { kind: "not_metered" }, endedAt: at(1000), ...over });
 const awake = (seconds: number, over: Partial<SpendCompute> = {}): SpendCompute => ({ harness: "claude", model: null, repo: web, awake: [{ from: at(0), to: at(seconds * 1000) }], ...over });
 
 describe("summarizeSpend", () => {
@@ -28,14 +28,13 @@ describe("summarizeSpend", () => {
     const summary = summarizeSpend([priced(0.5), priced(0.25, { model: "claude-opus-5-5" }), counted(), unmetered()], [awake(600), awake(60, { harness: "codex", model: "gpt-6.2-sol", repo: api })], RATE);
     expect(summary.byHarness.map((g) => [g.harness, g.line.turns, g.line.computeSeconds])).toEqual([
       ["claude", 2, 600],
-      ["codex", 1, 60],
-      ["cursor", 1, 0],
+      ["codex", 2, 60],
     ]);
     expect(summary.byModel.map((g) => [g.harness, g.model, g.line.model.usd])).toEqual([
       ["claude", null, 0.5],
       ["claude", "claude-opus-5-5", 0.25],
       ["codex", "gpt-6.2-sol", null],
-      ["cursor", null, null],
+      ["codex", null, null],
     ]);
     expect(summary.byRepo.map((g) => [g.repo, g.line.turns, g.line.model.unmeteredTurns])).toEqual([
       [web, 2, 0],
@@ -48,7 +47,7 @@ describe("summarizeSpend", () => {
   });
 
   test("a line with only compute ranks by its estimated price, and an idle sandbox adds no line", () => {
-    const summary = summarizeSpend([priced(RATE / 2)], [awake(3600, { repo: api }), awake(0, { harness: "grok" })], RATE);
+    const summary = summarizeSpend([priced(RATE / 2)], [awake(3600, { repo: api }), awake(0, { harness: "codex" })], RATE);
     expect(summary.byRepo.map((g) => g.repo)).toEqual([api, web]);
     expect(summary.byHarness.map((g) => g.harness)).toEqual(["claude"]);
   });

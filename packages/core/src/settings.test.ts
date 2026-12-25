@@ -11,7 +11,7 @@ describe("workspace settings", () => {
     expect(WorkspaceSettings.safeParse({ ...DEFAULT_SETTINGS, defaultHarness: "codex", defaultModel: "gpt-6.2-sol", maxRunning: 5 }).success).toBe(true);
     expect(WorkspaceSettings.safeParse({ ...DEFAULT_SETTINGS, computeUsdPerHour: 0 }).success, "a free sandbox is a valid rate").toBe(true);
     const messages = (input: Partial<WorkspaceSettings>) => WorkspaceSettings.safeParse({ ...DEFAULT_SETTINGS, ...input }).error?.issues.map((i) => i.message);
-    expect(messages({ defaultHarness: "codex", defaultModel: "grok-4.6" })).toEqual(["That harness does not offer this model. Pick one from the list."]);
+    expect(messages({ defaultHarness: "codex", defaultModel: "claude-opus-5-5" })).toEqual(["That harness does not offer this model. Pick one from the list."]);
     expect(messages({ maxRunning: 0 })).toEqual(["At least one job must be able to run."]);
     expect(messages({ maxRunning: 2.5 })).toEqual(["Enter a whole number of jobs."]);
     expect(messages({ maxRunning: 51 })).toEqual(["At most 50 jobs can run at once."]);

@@ -13,7 +13,7 @@ test("the local GitHub seam stays off on a deployment, without local workflows, 
   const local = { FACTORY_LOCAL_GITHUB_API_URL: "http://127.0.0.1:4555", FACTORY_LOCAL_DEV: "true" };
   const envs = [
     local,
-    { ...local, RENDER: "true" },
+    { ...local, VERCEL: "1" },
     { ...local, FACTORY_LOCAL_DEV: undefined },
     { ...local, FACTORY_LOCAL_GITHUB_API_URL: "https://github.example.com" },
     { FACTORY_LOCAL_DEV: "true" },

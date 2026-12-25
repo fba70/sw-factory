@@ -16,7 +16,7 @@ export const noHookStep = (slug: string, publicUrl: string) =>
 export function appManifest(baseUrl: string, suffix: string) {
   const origin = new URL(baseUrl).origin;
   return {
-    name: `Marshal Factory ${suffix}`,
+    name: `SW FACTORY ${suffix}`,
     url: origin,
     redirect_url: `${origin}${CALLBACK_PATH}`,
     setup_url: `${origin}${SETUP_PATH}`,

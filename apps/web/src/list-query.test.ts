@@ -20,7 +20,7 @@ describe("jobsViewOf", () => {
   });
 
   test("an unreadable value reads as unset instead of failing the page", () => {
-    const view = jobsViewOf({ stage: "sleeping", repo: "not a repo", harness: ["codex", "grok"], source: "", after: "garbage", period: "fortnight" }, now);
+    const view = jobsViewOf({ stage: "sleeping", repo: "not a repo", harness: ["codex", "claude"], source: "", after: "garbage", period: "fortnight" }, now);
     expect(view.filter).toMatchObject({ group: null, repo: null, harness: "codex", source: null, activity: null });
     expect(view.after).toBeNull();
   });

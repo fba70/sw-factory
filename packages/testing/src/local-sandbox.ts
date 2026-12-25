@@ -7,17 +7,18 @@ import { tmpdir } from "node:os";
 type ExecEvent = { type: "output"; stream: "stdout" | "stderr"; data: string } | { type: "exit"; exit_code: number };
 
 const notFound = (what: string) => Object.assign(new Error(`${what} not found`), { statusCode: 404 });
-const LOCAL_GROUP = "sbg-local000000000000000";
 
-/** util-linux `flock <fd>`, which the base image has and macOS lacks: a lock on an inherited descriptor outlives this process. */
+/** util-linux `flock [-n] <fd>`, which the agent image has and macOS lacks: a lock on an inherited descriptor outlives this process. */
 const FLOCK_SHIM = `#!/usr/bin/env perl
 use Fcntl ":flock";
+my $nonblock = $ARGV[0] eq "-n" ? shift @ARGV : "";
 open(my $fh, ">&=", $ARGV[0]) or die "flock: $!";
+exit(1) if $nonblock && !flock($fh, LOCK_EX | LOCK_NB);
 flock($fh, LOCK_EX) or die "flock: $!";
 `;
 
 /**
- * coreutils `timeout -k <grace> <seconds> <command…>`, which the base image has and macOS lacks. Like coreutils, it runs
+ * coreutils `timeout -k <grace> <seconds> <command…>`, which the agent image has and macOS lacks. Like coreutils, it runs
  * the command in its own process group and signals the group, so the command's children get the deadline too. Exits 124,
  * or 137 when the grace KILL was needed. A TERM, INT, HUP or QUIT sent to the shim goes on to the group, as coreutils does.
  */
@@ -33,7 +34,7 @@ alarm($wall);
 exit($killed ? 137 : $timedOut ? 124 : ($? & 127 ? 128 + ($? & 127) : $? >> 8));
 `;
 
-/** util-linux `setsid <command…>`, which the base image has and macOS lacks. Like it, it forks first when it leads a process group. */
+/** util-linux `setsid <command…>`, which the agent image has and macOS lacks. Like it, it forks first when it leads a process group. */
 const SETSID_SHIM = `#!/usr/bin/env perl
 use POSIX ();
 if (getpgrp(0) == $$) { my $pid = fork() // die "setsid: $!"; exit 0 if $pid; }
@@ -68,7 +69,7 @@ function readEntry(path: string): Entry | null {
 
 /**
  * Like the platform, an aborted exec leaves its command running. With `root`, each sandbox is a file under `<root>/sandboxes`,
- * so a later process (the next Workflow task run) finds the same sandboxes and leaves them in place. One file per sandbox
+ * so a later process (the next slice of a task) finds the same sandboxes and leaves them in place. One file per sandbox
  * means a process only ever writes or removes its own entry, so concurrent creates and terminates cannot drop each other.
  */
 export class LocalSandboxApi {
@@ -135,13 +136,13 @@ export class LocalSandboxApi {
     return this.view(sandboxId);
   }
 
-  async list(input: { status?: string[]; name?: string } = {}) {
+  async list(input: { status?: string[]; name?: string } = {}): Promise<{ sandboxes: ReturnType<LocalSandboxApi["view"]>[]; next: string | null }> {
     this.load();
-    if (input.status && !input.status.includes("running")) return [];
-    return [...this.env.keys()].filter((id) => input.name === undefined || this.names.get(id) === input.name).map((id) => ({ sandbox: this.view(id), cursor: id }));
+    const views = [...this.env.keys()].map((id) => this.view(id));
+    return { sandboxes: views.filter((view) => (input.name === undefined || view.name === input.name) && (!input.status || input.status.includes(view.status))), next: null };
   }
 
-  async exec(sandboxId: string, command: string, _owner?: undefined, signal?: AbortSignal): Promise<AsyncIterable<ExecEvent>> {
+  async exec(sandboxId: string, command: string, { signal }: { signal?: AbortSignal | undefined; killAfterMs?: number } = {}): Promise<AsyncIterable<ExecEvent>> {
     this.load();
     const env = this.env.get(sandboxId);
     if (!env) throw notFound(`sandbox ${sandboxId}`);
@@ -153,7 +154,7 @@ export class LocalSandboxApi {
     const child = spawn("bash", ["-c", command], { cwd: this.root, env: { ...process.env, ...this.tools, ...this.baseEnv, ...env }, stdio: ["ignore", "pipe", "pipe"] });
     this.children.add(child);
     child.on("exit", () => this.children.delete(child));
-    return events(child, signal);
+    return output(child, signal);
   }
 
   async upload(sandboxId: string, path: string, data: string | Uint8Array) {
@@ -180,8 +181,13 @@ export class LocalSandboxApi {
     if (this.entries) rmSync(`${this.entries}/${sandboxId}.json`, { force: true });
   }
 
-  async listGroups() {
-    return [{ sandboxGroup: { id: LOCAL_GROUP, isDefault: true, concurrencyLimit: 10 }, cursor: LOCAL_GROUP }];
+  /** The sandbox's processes are not tracked across processes, so a stop only checks that the sandbox exists. */
+  async stop(sandboxId: string) {
+    await this.get(sandboxId);
+  }
+
+  async setTimeout(sandboxId: string, _seconds: number) {
+    await this.get(sandboxId);
   }
 
   readonly snapshots = {
@@ -203,15 +209,11 @@ export class LocalSandboxApi {
   }
 
   private view(id: string) {
-    return { id, name: this.names.get(id) ?? null, sandboxGroupId: LOCAL_GROUP, status: "running" as const, networkPolicy: { type: "allow-all" as const }, createdAt: null };
+    return { id, name: this.names.get(id) ?? null, status: "running" as const, networkPolicy: { type: "allow-all" as const }, createdAt: null };
   }
 }
 
-/** Under bun-types, @types/node 26 types AbortSignal instances as `{}`. */
-type Signal = { aborted: boolean; addEventListener(type: "abort", listener: () => void, opts: { once: boolean }): void };
-
-async function* events(child: ChildProcess, abort?: AbortSignal): AsyncIterable<ExecEvent> {
-  const signal = abort as unknown as Signal | undefined;
+async function* output(child: ChildProcess, signal?: AbortSignal): AsyncIterable<ExecEvent> {
   const queue: ExecEvent[] = [];
   let wake: (() => void) | null = null;
   const push = (event: ExecEvent) => {

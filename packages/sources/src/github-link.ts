@@ -53,27 +53,27 @@ function noteBody(note: CommentNote, jobUrl: string | null): string {
   switch (note.kind) {
     case "claimed":
       return [
-        `**Marshal Factory** is working on this issue.${jobUrl ? ` Follow the job at ${jobUrl}.` : ""}`,
+        `**SW FACTORY** is working on this issue.${jobUrl ? ` Follow the job at ${jobUrl}.` : ""}`,
         "It comments here when it has a question or if the job fails. Remove the `factory` label or close the issue to stop it.",
       ].join("\n\n");
     case "question": {
       const options = note.options.map((option, i) => `${i + 1}. ${neutralize(option)}`);
       const ask = options.length > 0 ? "Reply with an option number, or write your answer." : "Reply with your answer.";
-      return ["**Marshal Factory** has a question:", quoted(note.text), ...(options.length > 0 ? [options.join("\n")] : []), ask].join("\n\n");
+      return ["**SW FACTORY** has a question:", quoted(note.text), ...(options.length > 0 ? [options.join("\n")] : []), ask].join("\n\n");
     }
     case "retried":
-      return `**Marshal Factory** is trying this issue again: attempt ${note.attempt}, on a new branch.${jobUrl ? ` Follow the job at ${jobUrl}.` : ""}`;
+      return `**SW FACTORY** is trying this issue again: attempt ${note.attempt}, on a new branch.${jobUrl ? ` Follow the job at ${jobUrl}.` : ""}`;
     case "failed":
       return [
-        `**Marshal Factory** could not finish this issue because ${note.text}.`,
+        `**SW FACTORY** could not finish this issue because ${note.text}.`,
         note.last ? LAST_ATTEMPT : `Add the \`factory\` label again to retry it${jobUrl ? `, or retry it from ${jobUrl}` : ""}.`,
       ].join("\n\n");
     case "stopped":
-      return [`**Marshal Factory** stopped working on this issue: the job was stopped${jobUrl ? ` at ${jobUrl}` : ""}.`, note.last ? LAST_ATTEMPT : "Add the `factory` label again to start a new attempt."].join("\n\n");
+      return [`**SW FACTORY** stopped working on this issue: the job was stopped${jobUrl ? ` at ${jobUrl}` : ""}.`, note.last ? LAST_ATTEMPT : "Add the `factory` label again to start a new attempt."].join("\n\n");
     case "pr":
-      return `**Marshal Factory** opened a pull request for this issue: ${note.url}.`;
+      return `**SW FACTORY** opened a pull request for this issue: ${note.url}.`;
     case "merged":
-      return `**Marshal Factory** merged ${note.url} for this issue.`;
+      return `**SW FACTORY** merged ${note.url} for this issue.`;
   }
 }
 

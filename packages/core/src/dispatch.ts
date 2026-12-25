@@ -3,14 +3,15 @@ import type { AttemptNumber, JobId, RepoFullName, TurnId } from "./ids";
 import type { ExternalSource } from "./source-ref";
 import { isTerminalTurn, type TurnState } from "./turns";
 
-export type TaskName = "runTurn" | "openPr" | "advanceJob" | "reconcile" | "configureWebhook" | "runCommand" | "connectLogin" | "syncRepo" | "buildBaseSnapshot" | "runChecks" | "buildWarmSnapshot" | "ingestSource" | "pollSources" | "retention" | "connectLinear" | "connectSlack" | "slackSync";
+export type TaskName = "runTurn" | "openPr" | "advanceJob" | "reconcile" | "configureWebhook" | "runCommand" | "connectLogin" | "syncRepo" | "runChecks" | "buildWarmSnapshot" | "ingestSource" | "pollSources" | "retention" | "connectLinear" | "connectSlack" | "slackSync";
 export type RunStatus = "pending" | "running" | "succeeded" | "failed" | "canceled" | "unknown";
 
 export interface TaskStarter {
-  /** A repeated key within 24 h returns the first run, on the same workflow version. */
+  /** A repeated key within 24 h returns the first run. */
   start(task: TaskName, args: unknown[], idempotencyKey: string): Promise<{ runId: string }>;
+  /** "failed" also for a run the platform no longer has. */
   status(runId: string): Promise<RunStatus>;
-  /** DELETE /v1/task-runs/{id}; a cancelled run is not retried. "over": the run had already ended, so nothing was cancelled. */
+  /** A cancelled run starts no further slice and is not retried; the slice it is in runs on to its end. "over": the run had already ended, so nothing was cancelled. */
   cancel(runId: string): Promise<"canceled" | "over" | "not_found">;
 }
 
@@ -35,7 +36,8 @@ export interface RetryPolicy {
   backoffScaling: number;
 }
 
-export const TASK_TIMEOUT_SECONDS = { runTurn: 4 * 3_600, openPr: 1_800, advanceJob: 900, reconcile: 300, configureWebhook: 120, runCommand: 300, connectLogin: 35 * 60, syncRepo: 120, buildBaseSnapshot: 3_600, runChecks: 7_200, buildWarmSnapshot: 3_600, ingestSource: 120, pollSources: 240, retention: 300, connectLinear: 120, connectSlack: 60, slackSync: 120 } as const satisfies Record<TaskName, number>;
+/** Per attempt, over all its slices. A task that never answers `continue` must fit one function call. */
+export const TASK_TIMEOUT_SECONDS = { runTurn: 4 * 3_600, openPr: 720, advanceJob: 720, reconcile: 300, configureWebhook: 120, runCommand: 300, connectLogin: 35 * 60, syncRepo: 120, runChecks: 7_200, buildWarmSnapshot: 3_600, ingestSource: 120, pollSources: 240, retention: 300, connectLinear: 120, connectSlack: 60, slackSync: 120 } as const satisfies Record<TaskName, number>;
 
 export const RETRY = {
   runTurn: { maxRetries: 6, waitDurationMs: 5_000, backoffScaling: 2 },
@@ -46,7 +48,6 @@ export const RETRY = {
   runCommand: { maxRetries: 0, waitDurationMs: 1_000, backoffScaling: 1 },
   connectLogin: { maxRetries: 0, waitDurationMs: 1_000, backoffScaling: 1 },
   syncRepo: { maxRetries: 3, waitDurationMs: 10_000, backoffScaling: 2 },
-  buildBaseSnapshot: { maxRetries: 0, waitDurationMs: 1_000, backoffScaling: 1 },
   runChecks: { maxRetries: 2, waitDurationMs: 10_000, backoffScaling: 2 },
   buildWarmSnapshot: { maxRetries: 0, waitDurationMs: 1_000, backoffScaling: 1 },
   ingestSource: { maxRetries: 3, waitDurationMs: 5_000, backoffScaling: 2 },
@@ -57,12 +58,14 @@ export const RETRY = {
   slackSync: { maxRetries: 0, waitDurationMs: 1_000, backoffScaling: 1 },
 } as const satisfies Record<TaskName, RetryPolicy>;
 
+export const isTaskName = (value: string): value is TaskName => Object.hasOwn(RETRY, value);
+
 /** Tasks a schedule runs again; a run that misses the schema leaves the next scheduled run to catch up. */
 const SCHEDULED: ReadonlySet<TaskName> = new Set(["reconcile", "pollSources", "retention", "slackSync"]);
 
 /** The wait of a task with a later attempt, and of the ops tasks a person reruns by hand. */
 export const BRIEF_SCHEMA_WAIT_MS = 30_000;
-/** A task with no later attempt waits longer, since web's build and pre-deploy migrate can take minutes. */
+/** A task with no later attempt waits longer, since a deployment's migrations can take minutes. */
 const LONE_RUN_SCHEMA_WAIT_MS = 2 * 60_000;
 /** The most of a task's timeout the wait may take, so at least three quarters remain for the work the timeout was sized for. */
 export const SCHEMA_WAIT_SHARE = 0.25;
@@ -86,12 +89,8 @@ export const runLifetimeMs = (task: TaskName) => {
   return (1 + maxRetries) * TASK_TIMEOUT_SECONDS[task] * 1_000 + waits.reduce((sum, w) => sum + w, 0);
 };
 
-const QUEUE_SLACK_MS = 24 * 3_600_000;
-
-export const TASK_ATTEMPT_RETENTION_MS = Math.max(...(Object.keys(RETRY) as TaskName[]).map(runLifetimeMs)) + QUEUE_SLACK_MS;
-
-/** `n` counts from 1; the platform runs a task 1 + maxRetries times. */
-export const taskAttempt = (task: TaskName, runId: string, n: number): TaskAttempt => ({ runId, last: n > RETRY[task].maxRetries });
+/** `attempt` counts from 1; a task runs 1 + maxRetries times. */
+export const isLastAttempt = (task: TaskName, attempt: number): boolean => attempt > RETRY[task].maxRetries;
 
 export type KickReason = { cause: "intent" | "turn" | "pr" | "claim" | "slot" | "wake" | "hint" | "command"; id: string };
 
@@ -150,8 +149,8 @@ export function wakeKick(wakeAt: Date, now: Date): KickReason {
   return { cause: "wake", id: rekick > 0 ? `${wakeAt.getTime()}+${rekick}` : String(wakeAt.getTime()) };
 }
 
-/** The local workflow server and the verify harness's fake services are reached only off a deployment. Render sets `RENDER` and Vercel sets `VERCEL` in every deployed process. */
-export const localWorkflowsRequested = (env: Record<string, string | undefined>): boolean => !env.RENDER && !env.VERCEL && env.FACTORY_LOCAL_DEV === "true";
+/** The recorded local mode is reached only off a deployment: Vercel sets `VERCEL` in every deployed process. */
+export const localWorkflowsRequested = (env: Record<string, string | undefined>): boolean => !env.VERCEL && env.FACTORY_LOCAL_DEV === "true";
 
 const MAX_RUNNING_SETTING = "FACTORY_MAX_RUNNING_JOBS";
 export const DEFAULT_MAX_RUNNING = 3;

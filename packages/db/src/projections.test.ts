@@ -422,7 +422,7 @@ describeDb("jobs projection", () => {
     const [stored] = await pg.db.select({ payload: events.payload }).from(events).where(and(eq(events.stream, jobStream(old)), eq(events.type, "job.claimed")));
     expect(stored!.payload, "the claim is stored as one written before P4-5").toEqual({ key: "FAC-OLD", title: "Sort the list", repo: "acme/web" });
 
-    await pg.db.update(jobs).set({ harness: "grok", model: "grok-4.6", harnessFrom: "label" }).where(eq(jobs.id, old));
+    await pg.db.update(jobs).set({ harness: "codex", model: "gpt-6.2-sol", harnessFrom: "label" }).where(eq(jobs.id, old));
     expect((await checkRebuild(pg.db)).tables.find((t) => t.table === "jobs")!.differing[old]?.sort(), "db:rebuild --check").toEqual(["harness", "harness_from", "model"]);
     await rebuild(pg.db);
     expect(await row(old)).toMatchObject({ harness: "claude", model: null, harnessFrom: null });

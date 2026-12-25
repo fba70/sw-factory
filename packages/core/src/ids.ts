@@ -42,17 +42,12 @@ const PLATFORM_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 export const SandboxId = z.string().regex(PLATFORM_ID, "expected a sandbox id").brand<"SandboxId">();
 export type SandboxId = z.infer<typeof SandboxId>;
 
-export const SandboxGroupId = z.string().regex(PLATFORM_ID, "expected a sandbox group id").brand<"SandboxGroupId">();
-export type SandboxGroupId = z.infer<typeof SandboxGroupId>;
-
 export const SnapshotId = z.string().regex(PLATFORM_ID, "expected a snapshot id").brand<"SnapshotId">();
 export type SnapshotId = z.infer<typeof SnapshotId>;
 
+/** Identifies the agent image sandboxes start from: the sha256 of its reference. */
 export const ProvisionHash = z.string().regex(/^[0-9a-f]{64}$/, "expected a sha256 hex digest").brand<"ProvisionHash">();
 export type ProvisionHash = z.infer<typeof ProvisionHash>;
-
-export const BaseSnapshotBuildId = z.string().regex(/^base_[0-9a-f-]{36}$/, "expected base_<uuid>").brand<"BaseSnapshotBuildId">();
-export type BaseSnapshotBuildId = z.infer<typeof BaseSnapshotBuildId>;
 
 export const WarmSnapshotBuildId = z.string().regex(/^warm_[0-9a-f-]{36}$/, "expected warm_<uuid>").brand<"WarmSnapshotBuildId">();
 export type WarmSnapshotBuildId = z.infer<typeof WarmSnapshotBuildId>;

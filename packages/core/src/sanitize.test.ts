@@ -1,7 +1,7 @@
 import { describe, expect, test } from "@factory/testing/test";
 import { DISPLAY_LINE_MAX, sanitizeDisplay, scrubLines, scrubText } from "./sanitize";
 
-const LLM_TOKEN = `sft1.turn_${"a".repeat(24)}.${"B".repeat(43)}`;
+const GATEWAY_KEY = `vck_${"a".repeat(56)}`;
 
 describe("sanitizeDisplay", () => {
   test("ANSI, OSC, bidi and zero-width are removed or marked", () => {
@@ -29,9 +29,9 @@ describe("sanitizeDisplay", () => {
 });
 
 describe("scrubText", () => {
-  test("an sft1. token and a ghp_ token are redacted", () => {
-    expect(scrubText(`token ${LLM_TOKEN} end`)).toBe("token [redacted] end");
-    expect(scrubText(`clipped sft1.turn_abc`)).toBe("clipped [redacted]");
+  test("an AI Gateway key and a ghp_ token are redacted", () => {
+    expect(scrubText(`token ${GATEWAY_KEY} end`)).toBe("token [redacted] end");
+    expect(scrubText(`clipped vck_abc`)).toBe("clipped [redacted]");
     expect(scrubText(`gh ghp_${"x".repeat(36)} and github_pat_${"y".repeat(40)} and ghs_short`)).toBe("gh [redacted] and [redacted] and [redacted]");
   });
 

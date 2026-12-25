@@ -33,7 +33,7 @@ export type Login =
   | { state: "cancelled" };
 
 export type LoginEvent =
-  /** Everything the CLI printed so far, both streams: Grok prints its prompt on stderr. */
+  /** Everything the CLI printed so far, both streams. */
   | { kind: "output"; text: string; at: Date }
   | { kind: "exit"; code: number; loginFile: string | null; lastLine: string; at: Date }
   | { kind: "tick"; at: Date }
@@ -62,8 +62,6 @@ const asRunner = (dir: string, env: string, cli: string, setup: string[] = []) =
   ].join("\n");
 
 const codexHome = `${CREDS_ROOT}/codex`;
-const cursorConfig = `${CREDS_ROOT}/cursor`;
-const grokAuth = `${CREDS_ROOT}/grok/auth.json`;
 
 const firstMatch = (text: string, pattern: RegExp) => pattern.exec(text)?.[1] ?? null;
 
@@ -77,25 +75,6 @@ export const LOGIN_SPECS: Record<LoginProviderId, LoginSpec> = {
     prompt(output) {
       const url = firstMatch(output, /(https:\/\/auth\.openai\.com\/codex\/device\S*)/);
       const userCode = firstMatch(output, /^\s*([A-Z0-9]{4}-[A-Z0-9]{5})\s*$/m);
-      return url && userCode ? { url, userCode } : null;
-    },
-  },
-  cursor: {
-    command: asRunner(cursorConfig, `XDG_CONFIG_HOME=${cursorConfig} NO_OPEN_BROWSER=1 AGENT_CLI_CREDENTIAL_STORE=file`, "agent login"),
-    loginFile: `${cursorConfig}/cursor/auth.json`,
-    linkLifetimeMs: minutes(24),
-    prompt(output) {
-      const url = firstMatch(output, /(https:\/\/cursor\.com\/loginDeepControl\?\S+)/);
-      return url ? { url, userCode: null } : null;
-    },
-  },
-  grok: {
-    command: asRunner(`${CREDS_ROOT}/grok`, `GROK_AUTH_PATH=${grokAuth} GROK_DISABLE_AUTOUPDATER=1 DISABLE_TELEMETRY=1 DISABLE_ERROR_REPORTING=1`, "grok login --device-auth"),
-    loginFile: grokAuth,
-    linkLifetimeMs: minutes(25),
-    prompt(output) {
-      const url = firstMatch(output, /(https:\/\/accounts\.x\.ai\/oauth2\/device\?\S+)/);
-      const userCode = url ? new URL(url).searchParams.get("user_code") : null;
       return url && userCode ? { url, userCode } : null;
     },
   },

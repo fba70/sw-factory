@@ -1,38 +1,32 @@
 // Adapted from render-examples/software-factory (MIT, © 2026 Render Services, Inc.), app/sandbox/client.ts@21ce196
-import { type GroupLimit, SandboxGroupId, SandboxId, SnapshotId } from "@factory/core";
-import type { SandboxCreateInput, SandboxNetworkPolicy } from "@renderinc/sdk";
+import { SandboxId, SLICE_CALL_MS, SnapshotId } from "@factory/core";
 import { setTimeout as sleep } from "node:timers/promises";
 import { z } from "zod";
-import { SANDBOX_STATUSES, type SandboxApi, type SandboxStatus, statusOf } from "./api";
+import { hasEnded, type NetworkPolicy, SANDBOX_STATUSES, type SandboxApi, type SandboxStatus, statusOf } from "./api";
 
-export type NetworkPolicy = { type: "allow-all" } | { type: "deny-all" } | { type: "allow-list"; hosts: readonly string[] };
-
-export type SandboxSource = { kind: "base-image" } | { kind: "snapshot"; snapshotId: SnapshotId };
+export type SandboxSource = { kind: "image" } | { kind: "snapshot"; snapshotId: SnapshotId };
 
 export interface CreateSandbox {
-  /** At most 64 characters, and not starting with `sbx-`. */
+  /** At most 100 letters, digits, hyphens and underscores. Two sandboxes may share a name; their ids differ. */
   name: string;
-  groupId: SandboxGroupId;
   source: SandboxSource;
   networkPolicy: NetworkPolicy;
   env?: Record<string, string>;
-  idleTimeoutSeconds?: number;
   timeoutSeconds?: number;
+  /** For a job's sandbox: its files survive a stop, its processes do not. */
+  persistent?: boolean;
 }
 
-const ApiPolicy = z
-  .discriminatedUnion("type", [
-    z.object({ type: z.literal("allow-all") }),
-    z.object({ type: z.literal("deny-all") }),
-    z.object({ type: z.literal("allow-list"), rules: z.array(z.object({ domain: z.string() })) }),
-  ])
-  .transform((policy): NetworkPolicy => (policy.type === "allow-list" ? { type: "allow-list", hosts: policy.rules.map((rule) => rule.domain) } : { type: policy.type }));
+const ApiPolicy = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("allow-all") }),
+  z.object({ type: z.literal("deny-all") }),
+  z.object({ type: z.literal("allow-list"), hosts: z.array(z.string()) }),
+]);
 
 const SandboxRecord = z
   .object({
     id: SandboxId,
     name: z.string().nullish(),
-    sandboxGroupId: SandboxGroupId,
     status: z.enum(SANDBOX_STATUSES),
     networkPolicy: ApiPolicy,
     createdAt: z.iso.datetime({ offset: true }).nullish().catch(null),
@@ -40,36 +34,22 @@ const SandboxRecord = z
   .transform((s) => ({
     id: s.id,
     name: s.name ?? null,
-    groupId: s.sandboxGroupId,
     status: s.status,
     networkPolicy: s.networkPolicy,
     createdAt: s.createdAt ? new Date(s.createdAt) : null,
   }));
 export type SandboxInfo = z.output<typeof SandboxRecord>;
 
-const SandboxList = z.array(z.object({ sandbox: SandboxRecord, cursor: z.string() }));
+const SandboxList = z.object({ sandboxes: z.array(SandboxRecord), next: z.string().nullable() });
 const LIST_PAGE = 100;
-
-const Limit = z.number().int().positive();
-const limitOf = (value: unknown): GroupLimit => (value === undefined || value === null ? "none" : (Limit.safeParse(value).data ?? "unreadable"));
-
-const SandboxGroupRecord = z
-  .object({ id: SandboxGroupId, isDefault: z.boolean(), concurrencyLimit: z.unknown().optional() })
-  .transform((g) => ({ id: g.id, isDefault: g.isDefault, concurrencyLimit: limitOf(g.concurrencyLimit) }));
-const GroupList = z.array(z.object({ sandboxGroup: SandboxGroupRecord }));
-export type SandboxGroup = z.output<typeof SandboxGroupRecord>;
-
-export const factoryGroupIn = (groups: readonly SandboxGroup[], wanted: SandboxGroupId | "default"): SandboxGroup | null =>
-  groups.find((group) => (wanted === "default" ? group.isDefault : group.id === wanted)) ?? null;
 
 const SnapshotRecord = z
   .object({
     id: SnapshotId,
-    sandboxGroupId: SandboxGroupId,
     status: z.enum(["creating", "available", "failed"]),
     sizeBytes: z.number().nullish(),
   })
-  .transform((s) => ({ id: s.id, groupId: s.sandboxGroupId, status: s.status, sizeBytes: s.sizeBytes ?? null }));
+  .transform((s) => ({ id: s.id, status: s.status, sizeBytes: s.sizeBytes ?? null }));
 export type SnapshotInfo = z.output<typeof SnapshotRecord>;
 
 const ExecEvent = z.discriminatedUnion("type", [
@@ -91,13 +71,15 @@ export interface SandboxTimings {
 const DEFAULT_TIMINGS: SandboxTimings = {
   pollMs: 1_000,
   bootTimeoutMs: 5 * 60_000,
-  snapshotTimeoutMs: 20 * 60_000,
-  execTimeoutMs: 10 * 60_000,
+  snapshotTimeoutMs: SLICE_CALL_MS,
+  execTimeoutMs: SLICE_CALL_MS,
   callTimeoutMs: 60_000,
   transferTimeoutMs: 3 * 60_000,
 };
 
 const OUTPUT_TAIL_CHARS = 256 * 1024;
+/** The platform kills a command this long after its caller stopped waiting, so no abandoned command runs on. */
+const KILL_GRACE_MS = 5_000;
 const RATE_LIMITED = [429];
 const TRANSIENT = [429, 503];
 
@@ -140,16 +122,9 @@ export class SandboxClient {
   }
 
   async create(spec: CreateSandbox): Promise<SandboxInfo> {
-    const input: SandboxCreateInput = {
-      ...(spec.source.kind === "snapshot" ? { snapshotId: spec.source.snapshotId } : {}),
-      name: spec.name,
-      sandboxGroupId: spec.groupId,
-      networkPolicy: toApiPolicy(spec.networkPolicy),
-      ...(spec.env && Object.keys(spec.env).length > 0 ? { env: spec.env } : {}),
-      ...(spec.idleTimeoutSeconds === undefined ? {} : { idleTimeoutSeconds: spec.idleTimeoutSeconds }),
-      ...(spec.timeoutSeconds === undefined ? {} : { timeoutSeconds: spec.timeoutSeconds }),
-    };
-    return SandboxRecord.parse(await this.call(() => this.api.create(input), RATE_LIMITED));
+    const { source, env, ...rest } = spec;
+    const input = { ...rest, ...(source.kind === "snapshot" ? { snapshotId: source.snapshotId } : {}), ...(env && Object.keys(env).length > 0 ? { env } : {}) };
+    return SandboxRecord.parse(await this.call(() => this.api.create(input), RATE_LIMITED, this.timings.bootTimeoutMs));
   }
 
   async get(id: SandboxId): Promise<SandboxInfo> {
@@ -157,40 +132,31 @@ export class SandboxClient {
   }
 
   async listFirstPage(filter: { status?: SandboxStatus[]; name?: string } = {}): Promise<SandboxInfo[]> {
-    const page = SandboxList.parse(await this.call(() => this.api.list({ ...filter, limit: LIST_PAGE }), TRANSIENT));
-    return page.map((entry) => entry.sandbox);
+    return (await this.page(filter)).sandboxes;
   }
 
-  /** Every match, page by page: each entry carries the cursor of the page after it. */
   async listAll(filter: { status?: SandboxStatus[]; name?: string } = {}): Promise<SandboxInfo[]> {
     const all: SandboxInfo[] = [];
     for (let cursor: string | undefined; ; ) {
-      const page = SandboxList.parse(await this.call(() => this.api.list({ ...filter, limit: LIST_PAGE, ...(cursor ? { cursor } : {}) }), TRANSIENT));
-      all.push(...page.map((entry) => entry.sandbox));
-      const next = page.at(-1)?.cursor;
-      if (page.length < LIST_PAGE || !next || next === cursor) return all;
+      const { sandboxes, next } = await this.page(filter, cursor);
+      all.push(...sandboxes);
+      if (!next || next === cursor) return all;
       cursor = next;
     }
   }
 
-  /** `concurrencyLimit` is the group's cap on active sandboxes after Render applies the workspace's own limit. */
-  async groups(): Promise<SandboxGroup[]> {
-    return GroupList.parse(await this.call(() => this.api.listGroups({ limit: 100 }), TRANSIENT)).map((entry) => entry.sandboxGroup);
+  private async page(filter: { status?: SandboxStatus[]; name?: string }, cursor?: string) {
+    return SandboxList.parse(await this.call(() => this.api.list({ ...filter, limit: LIST_PAGE, ...(cursor ? { cursor } : {}) }), TRANSIENT));
   }
 
-  async defaultGroupId(): Promise<SandboxGroupId> {
-    const groups = await this.groups();
-    const preset = factoryGroupIn(groups, "default");
-    if (!preset) throw new Error(`none of the workspace's ${groups.length} sandbox groups is the default`);
-    return preset.id;
-  }
-
+  /** Resumes a suspended sandbox. */
   async waitUntilRunning(id: SandboxId): Promise<SandboxInfo> {
     const until = Date.now() + this.timings.bootTimeoutMs;
     for (;;) {
       const sandbox = await this.get(id);
       if (sandbox.status === "running") return sandbox;
       if (sandbox.status === "errored" || sandbox.status === "terminated") throw new Error(`sandbox ${id} is ${sandbox.status}`);
+      if (sandbox.status === "suspended") await this.execOrThrow(id, "true");
       if (Date.now() > until) throw new Error(`sandbox ${id} still ${sandbox.status} after ${this.timings.bootTimeoutMs} ms`);
       await sleep(this.timings.pollMs);
     }
@@ -201,14 +167,14 @@ export class SandboxClient {
     const timeout = AbortSignal.timeout(timeoutMs);
     const signal = opts.signal ? AbortSignal.any([opts.signal, timeout]) : timeout;
     try {
-      const stream = await this.call(() => this.api.exec(id, command, undefined, signal), TRANSIENT, null);
+      const stream = await this.call(() => this.api.exec(id, command, { signal, killAfterMs: timeoutMs + KILL_GRACE_MS }), TRANSIENT, null);
       for await (const raw of stream) {
         const event = ExecEvent.parse(raw);
         if (event.type === "exit") return event.exit_code;
         opts.onData(event.stream, event.data);
       }
     } catch (error) {
-      if (isAborted(timeout)) throw new CallTimedOut(`exec in ${id} timed out after ${timeoutMs} ms`, { cause: error });
+      if (timeout.aborted) throw new CallTimedOut(`exec in ${id} timed out after ${timeoutMs} ms`, { cause: error });
       throw error;
     }
     throw new Error(`exec in ${id} ended without an exit event`);
@@ -241,47 +207,47 @@ export class SandboxClient {
     return Download.parse(await this.call(() => this.api.download(id, path), TRANSIENT, this.timings.transferTimeoutMs)).data;
   }
 
-  /** The sandbox keeps running. */
-  async snapshot(id: SandboxId, opts: { name: string; ttlSeconds: number }): Promise<SnapshotInfo> {
-    let snapshot = SnapshotRecord.parse(
-      await this.call(() => this.api.snapshots.create({ sandboxId: id, kind: "filesystem", name: opts.name, ttlSeconds: opts.ttlSeconds }), RATE_LIMITED),
-    );
+  /** Takes a snapshot that never expires. The sandbox stops for it. */
+  async snapshot(id: SandboxId): Promise<SnapshotInfo> {
     const until = Date.now() + this.timings.snapshotTimeoutMs;
+    let snapshot = SnapshotRecord.parse(await this.call(() => this.api.snapshots.create(id), RATE_LIMITED, this.timings.snapshotTimeoutMs));
     while (snapshot.status === "creating") {
       if (Date.now() > until) throw new Error(`snapshot ${snapshot.id} of ${id} still creating after ${this.timings.snapshotTimeoutMs} ms`);
       await sleep(this.timings.pollMs);
-      const { groupId, id: snapshotId } = snapshot;
-      snapshot = SnapshotRecord.parse(await this.call(() => this.api.snapshots.get({ sandboxGroupId: groupId, snapshotId }), TRANSIENT));
+      const { id: snapshotId } = snapshot;
+      snapshot = SnapshotRecord.parse(await this.call(() => this.api.snapshots.get(snapshotId), TRANSIENT));
     }
     if (snapshot.status === "failed") throw new Error(`snapshot ${snapshot.id} of ${id} failed`);
     return snapshot;
   }
 
-  /** Null only when Render answers 404: the snapshot was deleted, expired, or is not in that group. Any other failure throws. */
-  async getSnapshot(groupId: SandboxGroupId, id: SnapshotId): Promise<SnapshotInfo | null> {
+  /** Null only when the platform no longer has the snapshot. Any other failure throws. */
+  async getSnapshot(id: SnapshotId): Promise<SnapshotInfo | null> {
     try {
-      return SnapshotRecord.parse(await this.call(() => this.api.snapshots.get({ sandboxGroupId: groupId, snapshotId: id }), TRANSIENT));
+      return SnapshotRecord.parse(await this.call(() => this.api.snapshots.get(id), TRANSIENT));
     } catch (error) {
-      if (statusOf(error) === 404) return null;
+      if (hasEnded(error)) return null;
       throw error;
     }
   }
 
-  /** Render answers 204 for a snapshot already deleted or expired, and a 404 means the same here. Sandboxes created from it keep running. */
-  async deleteSnapshot(groupId: SandboxGroupId, id: SnapshotId): Promise<void> {
-    try {
-      await this.call(() => this.api.snapshots.delete({ sandboxGroupId: groupId, snapshotId: id }), TRANSIENT);
-    } catch (error) {
-      if (statusOf(error) !== 404) throw error;
-    }
+  /** Sandboxes created from the snapshot keep running. */
+  async deleteSnapshot(id: SnapshotId): Promise<void> {
+    await unlessGone(this.call(() => this.api.snapshots.delete(id), TRANSIENT));
+  }
+
+  /** Ends every process and keeps the files, so the next exec resumes the sandbox. A sandbox that is not persistent ends for good. */
+  async stop(id: SandboxId): Promise<void> {
+    await unlessGone(this.call(() => this.api.stop(id), TRANSIENT, this.timings.snapshotTimeoutMs));
+  }
+
+  /** The platform stops the sandbox no earlier than `seconds` from now, up to its own limit of 24 h per session. It never shortens the time left. */
+  async setTimeout(id: SandboxId, seconds: number): Promise<void> {
+    await this.call(() => this.api.setTimeout(id, seconds), TRANSIENT);
   }
 
   async terminate(id: SandboxId): Promise<void> {
-    try {
-      await this.call(() => this.api.terminate(id), TRANSIENT);
-    } catch (error) {
-      if (statusOf(error) !== 404) throw error;
-    }
+    await unlessGone(this.call(() => this.api.terminate(id), TRANSIENT, this.timings.snapshotTimeoutMs));
   }
 
   private async call<T>(fn: () => Promise<T>, retryOn: readonly number[], timeoutMs: number | null = this.timings.callTimeoutMs, attempts = 5): Promise<T> {
@@ -309,9 +275,10 @@ export async function withTimeout<T>(pending: Promise<T>, ms: number): Promise<T
   }
 }
 
-/** Under bun-types, @types/node 26 types AbortSignal instances as `{}`; the runtime object has `aborted`. */
-const isAborted = (signal: AbortSignal): boolean => (signal as unknown as { aborted: boolean }).aborted;
-
-function toApiPolicy(policy: NetworkPolicy): SandboxNetworkPolicy {
-  return policy.type === "allow-list" ? { type: "allow-list", rules: policy.hosts.map((domain) => ({ domain })) } : { type: policy.type };
+async function unlessGone(pending: Promise<void>): Promise<void> {
+  try {
+    await pending;
+  } catch (error) {
+    if (!hasEnded(error)) throw error;
+  }
 }

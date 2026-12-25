@@ -10,9 +10,9 @@ import { DisconnectButton } from "./disconnect-button";
 import { LoginPanel } from "./login-panel";
 
 /** The account each sign-in asks for, which for Codex is ChatGPT's. */
-const ACCOUNT: Record<LoginProviderId, string> = { codex: "ChatGPT", cursor: "Cursor", grok: "Grok" };
+const ACCOUNT: Record<LoginProviderId, string> = { codex: "ChatGPT" };
 
-const VENDOR: Record<ProviderId, string> = { claude: "Anthropic", codex: "OpenAI", cursor: "Cursor", grok: "xAI" };
+const VENDOR: Record<ProviderId, string> = { claude: "Anthropic", codex: "OpenAI" };
 
 const SIGN_IN_NOTE: Partial<Record<LoginProviderId, string>> = { codex: "Device code sign-in must be turned on in ChatGPT under Settings, Security." };
 
@@ -53,15 +53,15 @@ function SignIn({ provider, label, login, now }: { provider: LoginProviderId; la
   );
 }
 
-/** The factory's server key runs jobs as well as a saved credential does, so it reads as on. */
-function toneOf(spec: HarnessSpec, connection: ConnectionInfo | null): ConnectionTone {
-  return connection || spec.serverKey ? "on" : "off";
+/** AI Gateway runs jobs as well as a saved credential does, so it reads as on. */
+function toneOf(onGateway: boolean, connection: ConnectionInfo | null): ConnectionTone {
+  return connection || onGateway ? "on" : "off";
 }
 
-/** Two letters, since three of the harnesses start with C. */
-const MARK: Record<ProviderId, string> = { claude: "Cl", codex: "Cx", cursor: "Cu", grok: "Gk" };
+/** Two letters, since both harnesses start with C. */
+const MARK: Record<ProviderId, string> = { claude: "Cl", codex: "Cx" };
 
-function statusOf(spec: HarnessSpec, connection: ConnectionInfo | null) {
+function statusOf(onGateway: boolean, connection: ConnectionInfo | null) {
   if (connection) {
     return (
       <>
@@ -69,10 +69,11 @@ function statusOf(spec: HarnessSpec, connection: ConnectionInfo | null) {
       </>
     );
   }
-  return spec.serverKey ? <span data-server-key>Runs on the factory&apos;s server key, metered by the model proxy</span> : "Not connected";
+  return onGateway ? <span data-gateway>Runs on Vercel AI Gateway, billed to the factory&apos;s key</span> : "Not connected";
 }
 
-export function ProviderCard({ spec, provider, connection, login, now }: { spec: HarnessSpec; provider: ProviderId; connection: ConnectionInfo | null; login: LoginRow | null; now: Date }) {
+export function ProviderCard({ spec, provider, connection, login, gatewayReady, now }: { spec: HarnessSpec; provider: ProviderId; connection: ConnectionInfo | null; login: LoginRow | null; gatewayReady: boolean; now: Date }) {
+  const onGateway = gatewayReady && spec.gateway !== null;
   const replacing = connection !== null;
   const titleId = `${provider}-harness`;
   return (
@@ -80,14 +81,14 @@ export function ProviderCard({ spec, provider, connection, login, now }: { spec:
       aria-labelledby={titleId}
       data-harness={provider}
       data-connected={connection ? connection.method : "none"}
-      header={<ConnectionHeader heading="h2" id={titleId} label={spec.label} mark={MARK[provider]} icon={<HarnessLogo harness={provider} className="size-5" />} tone={toneOf(spec, connection)} status={statusOf(spec, connection)} />}
+      header={<ConnectionHeader heading="h2" id={titleId} label={spec.label} mark={MARK[provider]} icon={<HarnessLogo harness={provider} className="size-5" />} tone={toneOf(onGateway, connection)} status={statusOf(onGateway, connection)} />}
       footer={
         connection ? (
           <>
             Saved <LocalTime iso={connection.updatedAt.toISOString()} />
           </>
-        ) : spec.serverKey ? (
-          "No credential saved, so jobs use the server key"
+        ) : onGateway ? (
+          "No credential saved, so jobs use AI Gateway"
         ) : (
           "No credential saved"
         )

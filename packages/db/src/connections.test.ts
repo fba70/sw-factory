@@ -17,7 +17,7 @@ const AUTH_FILE = JSON.stringify({ tokens: { refresh_token: "rt-test-00000000000
 describeDb("connections on Postgres", () => {
   let database: TestDatabase;
   let pg: Database;
-  const secretOf = async (provider: "codex" | "grok") => (await pg.db.select().from(connections)).find((row) => row.provider === provider)?.secret;
+  const secretOf = async (provider: "claude" | "codex") => (await pg.db.select().from(connections)).find((row) => row.provider === provider)?.secret;
 
   beforeAll(async () => {
     database = await freshDatabase({ setup: migrate });
@@ -32,18 +32,18 @@ describeDb("connections on Postgres", () => {
     await database?.drop();
   });
 
-  test("a saved key is sealed under connections.secret:<provider>, and the Grok purpose cannot open a Codex ciphertext", async () => {
+  test("a saved key is sealed under connections.secret:<provider>, and the Claude purpose cannot open a Codex ciphertext", async () => {
     const saved = await saveConnection(pg.db, keys, "codex", { method: "api_key", apiKey: CODEX_KEY }, owner);
 
     expect(saved).toMatchObject({ provider: "codex", method: "api_key", hint: "key ending 4f2a" });
     const sealed = await secretOf("codex");
     expect(sealed).not.toContain(CODEX_KEY);
     expect(JSON.parse(unseal(keys, "connections.secret:codex", sealed!))).toEqual({ api_key: CODEX_KEY });
-    expect(() => unseal(keys, "connections.secret:grok", sealed!)).toThrow();
+    expect(() => unseal(keys, "connections.secret:claude", sealed!)).toThrow();
 
-    await saveConnection(pg.db, keys, "grok", { method: "api_key", apiKey: "xai-test-p4-grokkey0000" }, owner);
+    await saveConnection(pg.db, keys, "claude", { method: "api_key", apiKey: "sk-ant-api03-p4-claudekey0000" }, owner);
     await pg.db.update(connections).set({ secret: sealed! });
-    await expect(unsealConnection(pg.db, keys, "grok")).rejects.toThrow();
+    await expect(unsealConnection(pg.db, keys, "claude")).rejects.toThrow();
     expect((await unsealConnection(pg.db, keys, "codex"))?.secret).toEqual({ method: "api_key", apiKey: CODEX_KEY });
   });
 
@@ -72,19 +72,16 @@ describeDb("connections on Postgres", () => {
 
   test("listConnections returns no secret field, a Claude token included", async () => {
     await saveConnection(pg.db, keys, "claude", { method: "subscription", oauthToken: CLAUDE_TOKEN }, owner);
-    await saveConnection(pg.db, keys, "grok", { method: "api_key", apiKey: "xai-test-p4-grokkey9876" }, owner);
     await saveConnection(pg.db, keys, "codex", { method: "api_key", apiKey: CODEX_KEY }, owner);
 
     const listed = await listConnections(pg.db);
     expect(listed.map((row) => Object.keys(row).sort())).toEqual([
       ["hint", "method", "provider", "updatedAt"],
       ["hint", "method", "provider", "updatedAt"],
-      ["hint", "method", "provider", "updatedAt"],
     ]);
     expect(listed.map((row) => [row.provider, row.hint])).toEqual([
       ["claude", `token ending ${CLAUDE_TOKEN.slice(-4)}`],
       ["codex", "key ending 4f2a"],
-      ["grok", "key ending 9876"],
     ]);
     expect(JSON.stringify(listed)).not.toContain("sk-test-p4");
     expect(JSON.stringify(listed)).not.toContain(CLAUDE_TOKEN.slice(0, -4));
@@ -98,7 +95,7 @@ describeDb("connections on Postgres", () => {
   });
 
   test("a login cancelled before its approval lands saves nothing and stays cancelled", async () => {
-    const { login } = await openLogin(pg.db, "grok", randomUUID(), new Date());
+    const { login } = await openLogin(pg.db, "codex", randomUUID(), new Date());
     expect(await cancelLogin(pg.db, login.id)).toBe(true);
     expect(await approveLogin(pg.db, keys, login.id, AUTH_FILE, owner, new Date())).toBeNull();
     expect(await listConnections(pg.db)).toEqual([]);
@@ -121,12 +118,12 @@ describeDb("connections on Postgres", () => {
 
   test("a press after a starting login's start window closes it as failed and opens a new one, and the card reads it the same way", async () => {
     const start = new Date();
-    const { login } = await openLogin(pg.db, "grok", randomUUID(), start);
-    const early = await openLogin(pg.db, "grok", randomUUID(), new Date(start.getTime() + LOGIN_TIMINGS.startingMs - 1));
+    const { login } = await openLogin(pg.db, "codex", randomUUID(), start);
+    const early = await openLogin(pg.db, "codex", randomUUID(), new Date(start.getTime() + LOGIN_TIMINGS.startingMs - 1));
     expect(early).toMatchObject({ created: false, login: { id: login.id } });
     expect(isLiveLogin(login, new Date(start.getTime() + LOGIN_TIMINGS.startingMs - 1))).toBe(true);
 
-    const late = await openLogin(pg.db, "grok", randomUUID(), new Date(start.getTime() + LOGIN_TIMINGS.startingMs));
+    const late = await openLogin(pg.db, "codex", randomUUID(), new Date(start.getTime() + LOGIN_TIMINGS.startingMs));
     expect(late.created).toBe(true);
     expect(isLiveLogin(login, new Date(start.getTime() + LOGIN_TIMINGS.startingMs))).toBe(false);
     expect(await getLogin(pg.db, login.id)).toMatchObject({ state: "failed" });

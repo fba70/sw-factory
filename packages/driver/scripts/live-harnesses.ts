@@ -1,12 +1,12 @@
 import { HARNESSES, type HarnessId, SnapshotId, type SandboxId, TurnId, turnPrompt } from "@factory/core";
 import { type AgentEvent, parseLine } from "@factory/events";
-import { BASE_SCRIPT_PATH, BUILDER_EGRESS, connectPlatform, FACTORY_DIR, verifyBase } from "@factory/sandbox";
-import { readFileSync, writeFileSync } from "node:fs";
+import { connectPlatform } from "@factory/sandbox";
+import { writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { driverHost, loadDriverBundle, type TurnInputFields } from "../src/host";
 import { FACTORY_ROOT, Owner, turnPaths } from "../src/protocol";
-import { buildDriver } from "./build";
+import { buildDriver, DIST } from "./build";
 
 const { values: args } = parseArgs({
   options: {
@@ -22,10 +22,7 @@ type Case = { harness: Harness; name: string; auth: TurnInputFields["auth"]; mod
 const CASES: Case[] = [
   { harness: "codex", name: "fake-key", auth: { kind: "api_key", value: "sk-proj-not-a-real-key-p4-driver-0000" }, model: "gpt-6.2-astra" },
   { harness: "codex", name: "fake-login", auth: { kind: "file", text: JSON.stringify({ auth_mode: "apikey", OPENAI_API_KEY: "sk-proj-not-a-real-key-p4-login-0000" }) }, model: null },
-  { harness: "cursor", name: "fake-key", auth: { kind: "api_key", value: "key_not-a-real-key-p4-driver-0000" }, model: null },
-  { harness: "grok", name: "fake-key", auth: { kind: "api_key", value: "xai-not-a-real-key-p4-driver-0000" }, model: null },
 ];
-const HARNESS_NUMBER: Record<Harness, number> = { codex: 2, cursor: 3, grok: 4 };
 const FIXTURES = fileURLToPath(new URL("../../testing/fixtures/acp/", import.meta.url));
 const WORKSPACE = "/workspace/demo";
 
@@ -33,29 +30,11 @@ const t0 = Date.now();
 const log = (msg: string, fields: Record<string, unknown> = {}) => console.log(`${((Date.now() - t0) / 1000).toFixed(1).padStart(7)}s`, msg, Object.keys(fields).length ? JSON.stringify(fields) : "");
 
 const sandboxes = await connectPlatform(process.env, "live-harnesses.ts [--snapshot <id>] [--runs 3] [--record-fixtures]").sandboxes();
-const groupId = await sandboxes.defaultGroupId();
 await buildDriver();
-const bundle = loadDriverBundle();
+const bundle = loadDriverBundle(DIST);
 log("bundle", { sha12: bundle.sha12 });
 
 const created: SandboxId[] = [];
-let builtSnapshot: SnapshotId | null = null;
-
-async function buildSnapshot(): Promise<SnapshotId> {
-  const sandbox = await sandboxes.create({ name: "spike-p4-driver-1", groupId, source: { kind: "base-image" }, networkPolicy: BUILDER_EGRESS, timeoutSeconds: 3_600 });
-  created.push(sandbox.id);
-  await sandboxes.waitUntilRunning(sandbox.id);
-  await sandboxes.execOrThrow(sandbox.id, `mkdir -p ${FACTORY_DIR}`);
-  await sandboxes.writeFile(sandbox.id, BASE_SCRIPT_PATH, readFileSync(fileURLToPath(new URL("../../sandbox/provision/base.sh", import.meta.url)), "utf8"));
-  const started = Date.now();
-  await sandboxes.execOrThrow(sandbox.id, `bash ${BASE_SCRIPT_PATH} install`, { timeoutMs: 20 * 60_000 });
-  log("base installed", { sandboxId: sandbox.id, seconds: (Date.now() - started) / 1000, versions: await verifyBase(sandboxes, sandbox.id) });
-  const snapshot = await sandboxes.snapshot(sandbox.id, { name: "spike-p4-driver", ttlSeconds: 4 * 3_600 });
-  builtSnapshot = snapshot.id;
-  log("snapshot", { snapshotId: snapshot.id, sizeBytes: snapshot.sizeBytes });
-  await sandboxes.terminate(sandbox.id);
-  return snapshot.id;
-}
 
 type Run = { case: string; ready: boolean; harness: string | null; version: string | null; readyMs: number | null; finishedMs: number; stop: string; error: string | null; notices: string[] };
 
@@ -98,13 +77,12 @@ async function runCase(host: ReturnType<typeof driverHost>, sandboxId: SandboxId
 
 const results: Run[] = [];
 try {
-  const snapshotId = args.snapshot ? SnapshotId.parse(args.snapshot) : await buildSnapshot();
-  for (const harness of ["codex", "cursor", "grok"] as const) {
+  const source = args.snapshot ? { kind: "snapshot" as const, snapshotId: SnapshotId.parse(args.snapshot) } : { kind: "image" as const };
+  for (const harness of ["codex"] as const) {
     const hosts = HARNESSES[harness].egress.api_key;
     const sandbox = await sandboxes.create({
-      name: `spike-p4-driver-${HARNESS_NUMBER[harness]}`,
-      groupId,
-      source: { kind: "snapshot", snapshotId },
+      name: `live-${harness}`,
+      source,
       networkPolicy: { type: "allow-list", hosts },
       timeoutSeconds: 1_800,
     });
@@ -124,7 +102,6 @@ try {
   }
 } finally {
   for (const id of created) await sandboxes.terminate(id).catch((error: unknown) => log("terminate failed", { id, error: String(error) }));
-  if (builtSnapshot) await sandboxes.deleteSnapshot(groupId, builtSnapshot).then(() => log("snapshot deleted", { builtSnapshot }), (error: unknown) => log("snapshot delete failed", { error: String(error) }));
 }
 
 const median = (values: number[]) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)] ?? null;

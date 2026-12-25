@@ -330,7 +330,7 @@ export class FakeGitHub {
     }
     if (method === "GET" && at("/app")) {
       this.verifyJwt(authorization);
-      return [200, { id: Number(this.appId), slug: this.slug, name: "Marshal Factory (test)", permissions: this.appPermissions, events: this.appEvents }];
+      return [200, { id: Number(this.appId), slug: this.slug, name: "SW FACTORY (test)", permissions: this.appPermissions, events: this.appEvents }];
     }
     if (at("/app/hook/config") && (method === "PATCH" || method === "GET")) {
       this.verifyJwt(authorization);

@@ -4,7 +4,7 @@ Every place that shows spend shows the model spend and an estimate of the sandbo
 
 ## Sub-features
 
-- `spend-turn` shows `Turn n ended: <outcome> · $0.00`, `· 12.3k tokens` or `· not metered` on the turn's end row. The title holds the in, out and cache token counts. Local for the price path. The local agent is Claude, and the local proxy records no model calls, so the price is `$0.00` and the tokens are in the title. The tokens and not metered paths need a harness without a price (Codex, Cursor), which has no successful local recording, so they are covered by `apps/web/src/live/timeline.test.ts` and `packages/db/src/board.test.ts`.
+- `spend-turn` shows `Turn n ended: <outcome> · $0.00`, `· 12.3k tokens` or `· not metered` on the turn's end row. The title holds the in, out and cache token counts. Local for the price path. The recorded agent is Claude and reports its cost, and the tokens are in the title. The tokens and not metered paths need a turn without a price, which has no local recording, so they are covered by `apps/web/src/live/timeline.test.ts` and `packages/db/src/board.test.ts`.
 - `spend-header` shows the job's model spend and `~$x compute` in the job page header, summed over every attempt, with ` in total` after a price when the job is on attempt 2 or later. Local.
 - `spend-card` shows the same model spend and compute estimate on the board card. The card carries the job's awake windows, and the browser prices them at its own clock. Local.
 - `spend-attempts` shows each attempt's model spend and compute in the Attempts list. Not local: attempt 2 never starts locally (see `ctl-retry` in [Job controls](./job-controls.md)), so `apps/web/src/live/timeline.test.ts` covers it.
@@ -21,8 +21,6 @@ Every place that shows spend shows the model spend and an estimate of the sandbo
 
 ## Driving it with Playwright
 
-This recipe needs the pipeline, so it waits for step 4 of the move to Vercel ([SKILL.md](../SKILL.md)).
-
 Preconditions:
 
 - Baseline from the README.
@@ -36,5 +34,4 @@ Preconditions:
 ## Gotchas
 
 - Before hydration, the board and the job page price compute at the server's read time. After hydration they use the browser's clock, so the value can jump by the clock skew between the two.
-- The estimate keeps growing for 15 minutes after the last turn ends (the idle tail), and stops at `sandbox.released`.
-- Locally the model spend reads `$0.00`, because the local proxy records no model calls.
+- The estimate keeps growing for 10 minutes after the last turn ends (the idle tail), and stops at `sandbox.released`.

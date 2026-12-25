@@ -1,5 +1,5 @@
 import { describe, expect, test } from "@factory/testing/test";
-import { HEALTH, type HealthReadings, healthOf, stepFailure, streakOf, type SweepGroup, tickSteps, worstLevel } from "./health";
+import { HEALTH, type HealthReadings, healthOf, stepFailure, streakOf, tickSteps, worstLevel } from "./health";
 
 const NOW = new Date("2026-12-08T12:00:00Z");
 const ago = (ms: number) => new Date(NOW.getTime() - ms);
@@ -8,18 +8,18 @@ const HEALTHY: HealthReadings = {
   sources: [{ source: "github", last: { at: ago(60_000), event: "issues.labeled", verdict: "filing 7" }, lastDay: 4 }],
   hook: "here",
   connections: [{ provider: "codex", method: "api_key", updatedAt: ago(86_400_000), login: null }],
-  serverKey: true,
+  gatewayKey: true,
   tick: { at: ago(30_000), steps: [{ name: "kicks", state: "ran" }, { name: "sweep", state: "skipped" }] },
   cron: null,
-  sweep: { at: ago(5 * 60_000), reading: { listed: 3, group: { state: "counted", inGroup: 2, limit: 10 }, swept: {} } },
-  base: "ready",
+  sweep: { at: ago(5 * 60_000), reading: { listed: 3, swept: {} } },
+  image: "factory-agent:test",
   warm: [{ repo: "acme/web", ready: true, newest: "ready", state: "ready" }],
 };
 
 const levels = (readings: HealthReadings) => Object.fromEntries(Object.entries(healthOf(readings, NOW)).map(([section, health]) => [section, health.level]));
 
 describe("healthOf", () => {
-  test("a factory that ticks, sweeps, has a key and a ready base is ok everywhere, with no reasons", () => {
+  test("a factory that ticks, sweeps, has a key and an agent image is ok everywhere, with no reasons", () => {
     const health = healthOf(HEALTHY, NOW);
     expect(levels(HEALTHY)).toEqual({ sources: "ok", connections: "ok", sandboxes: "ok", reconcile: "ok", snapshots: "ok" });
     expect(Object.values(health).flatMap((section) => section.reasons)).toEqual([]);
@@ -35,7 +35,7 @@ describe("healthOf", () => {
     expect(levels({ ...HEALTHY, tick: { at: ago(HEALTH.tickDeadMs), steps: [] } }).reconcile).toBe("warn");
     expect(healthOf({ ...HEALTHY, tick: { at: ago(3 * 3_600_000), steps: [] } }, NOW).reconcile).toEqual({
       level: "error",
-      reasons: ["Reconcile has not ticked for 180 minutes. Check the factory-reconcile cron job."],
+      reasons: ["Reconcile has not ticked for 180 minutes. Check the /api/cron/tick cron job in the deployment."],
     });
   });
 
@@ -43,7 +43,7 @@ describe("healthOf", () => {
     const resting = { ...HEALTHY, cron: { at: ago(30_000) }, tick: { at: ago(10 * 60_000 + HEALTH.tickStaleMs), steps: [] } };
     expect(levels(resting).reconcile).toBe("ok");
     expect(healthOf({ ...resting, tick: { at: ago(10 * 60_000 + HEALTH.tickStaleMs + 60_000), steps: [] } }, NOW).reconcile).toEqual({ level: "warn", reasons: ["The last tick was 14 minutes ago."] });
-    expect(healthOf({ ...resting, cron: { at: ago(HEALTH.tickStaleMs + 60_000) } }, NOW).reconcile).toEqual({ level: "warn", reasons: ["The factory-reconcile cron job last ran 4 minutes ago."] });
+    expect(healthOf({ ...resting, cron: { at: ago(HEALTH.tickStaleMs + 60_000) } }, NOW).reconcile).toEqual({ level: "warn", reasons: ["The /api/cron/tick cron job last ran 4 minutes ago."] });
     expect(healthOf({ ...resting, cron: { at: ago(HEALTH.tickDeadMs + 60_000) } }, NOW).reconcile.level).toBe("error");
   });
 
@@ -68,29 +68,10 @@ describe("healthOf", () => {
     expect(reconcileAt(25, tickSteps({ sweep: "not_this_minute" }, tickSteps({ sweep: { listed: 0 } }, afterSecond, at(20)), at(25))).level, "a run that succeeds ends the streak").toBe("ok");
   });
 
-  test("an unreadable group limit warns, no limit is ok, and a malformed group id is an error", () => {
-    const sandboxes = (group: SweepGroup) => healthOf({ ...HEALTHY, sweep: { at: ago(0), reading: { listed: 2, group, swept: {} } } }, NOW).sandboxes;
-    expect(sandboxes({ state: "counted", inGroup: 2, limit: "none" }).level).toBe("ok");
-    expect(sandboxes({ state: "counted", inGroup: 2, limit: "unreadable" })).toEqual({ level: "warn", reasons: ["The group has a limit that the factory cannot read, so the count is not judged against it."] });
-    expect(sandboxes({ state: "invalid_id" }).level).toBe("error");
-  });
-
-  test("sandboxes warn from 80% of the group's limit and are an error at it; an unknown limit is ok", () => {
-    const at = (inGroup: number, limit: number | "none") => levels({ ...HEALTHY, sweep: { at: ago(0), reading: { listed: inGroup + 5, group: { state: "counted", inGroup, limit }, swept: {} } } }).sandboxes;
-    expect([at(7, 10), at(8, 10), at(10, 10), at(12, 10), at(50, "none")]).toEqual(["ok", "warn", "error", "error", "ok"]);
+  test("a missing sandbox count warns, and an old one says it may be out of date", () => {
     expect(levels({ ...HEALTHY, sweep: null }).sandboxes).toBe("warn");
-  });
-
-  test("a group that is missing from the workspace or whose list failed warns instead of reading as ok", () => {
-    const group = (state: "not_listed" | "list_failed") => healthOf({ ...HEALTHY, sweep: { at: ago(0), reading: { listed: 2, group: { state }, swept: {} } } }, NOW).sandboxes;
-    expect(group("not_listed")).toEqual({ level: "warn", reasons: ["The factory's sandbox group is not in the sandbox workspace, so its limit is unknown. Check the sandbox group in the deployment's environment."] });
-    expect(group("list_failed")).toEqual({ level: "warn", reasons: ["The sandbox group list could not be read, so the group's count and limit are unknown."] });
-  });
-
-  test("a count older than the sweep threshold says it may be out of date, on top of what the count itself says", () => {
-    const old = (inGroup: number) => healthOf({ ...HEALTHY, sweep: { at: ago(HEALTH.sweepStaleMs + 60_000), reading: { listed: 9, group: { state: "counted", inGroup, limit: 10 }, swept: {} } } }, NOW).sandboxes;
-    expect(old(2)).toEqual({ level: "warn", reasons: ["The count is 26 minutes old, so it may be out of date."] });
-    expect(old(10).level).toBe("error");
+    const old = { ...HEALTHY, sweep: { ...HEALTHY.sweep!, at: ago(HEALTH.sweepStaleMs + 60_000) } };
+    expect(healthOf(old, NOW).sandboxes).toEqual({ level: "warn", reasons: ["The count is 26 minutes old, so it may be out of date."] });
   });
 
   test("a webhook pointed elsewhere or missing is an error, an unreadable one warns, and a member's unread hook judges deliveries only", () => {
@@ -103,14 +84,14 @@ describe("healthOf", () => {
     expect(levels({ ...HEALTHY, sources: [{ source: "github", last: { at: ago(3 * 86_400_000), event: "push", verdict: "no job" }, lastDay: 0 }] }).sources).toBe("ok");
   });
 
-  test("no connection and no server key is an error; either one alone is ok", () => {
-    expect(levels({ ...HEALTHY, connections: [], serverKey: false }).connections).toBe("error");
-    expect(levels({ ...HEALTHY, connections: [], serverKey: true }).connections).toBe("ok");
-    expect(levels({ ...HEALTHY, serverKey: false }).connections).toBe("ok");
+  test("no connection and no gateway key is an error; either one alone is ok", () => {
+    expect(levels({ ...HEALTHY, connections: [], gatewayKey: false }).connections).toBe("error");
+    expect(levels({ ...HEALTHY, connections: [], gatewayKey: true }).connections).toBe("ok");
+    expect(levels({ ...HEALTHY, gatewayKey: false }).connections).toBe("ok");
   });
 
-  test("a failed or exhausted base is an error, a missing or building one warns, and a warm build that failed with nothing ready warns", () => {
-    expect((["ready", "building", "not_started", "failed", "exhausted"] as const).map((base) => levels({ ...HEALTHY, base }).snapshots)).toEqual(["ok", "warn", "warn", "error", "error"]);
+  test("a deployment that names no agent image is an error, and a warm build that failed with nothing ready warns", () => {
+    expect(healthOf({ ...HEALTHY, image: null }, NOW).snapshots).toEqual({ level: "error", reasons: [expect.stringContaining("FACTORY_SANDBOX_IMAGE is not set")] });
     expect(levels({ ...HEALTHY, warm: [{ repo: "acme/web", ready: true, newest: "failed", state: "failed" }] }).snapshots, "an older ready snapshot still serves").toBe("ok");
     expect(healthOf({ ...HEALTHY, warm: [{ repo: "acme/web", ready: false, newest: "failed", state: "failed" }] }, NOW).snapshots.level).toBe("warn");
   });

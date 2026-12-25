@@ -27,7 +27,6 @@ import {
   turnPaths,
   turnsDir,
 } from "./protocol";
-import { fileURLToPath } from "node:url";
 import { z } from "zod";
 
 export { ChangeSetRefused };
@@ -49,9 +48,7 @@ export interface DriverBundle {
   reportMcp: string;
 }
 
-export const DRIVER_DIST = fileURLToPath(new URL("../dist/", import.meta.url));
-
-export function loadDriverBundle(dir = DRIVER_DIST): DriverBundle {
+export function loadDriverBundle(dir: string): DriverBundle {
   const read = (name: string) => {
     try {
       return readFileSync(`${dir}/${name}`, "utf8");
@@ -85,6 +82,8 @@ export interface DriverHost {
   putInput(turn: TurnId, input: TurnInputFields): Promise<{ sha256: string }>;
   /** The input the turn was handed, or null once the sandbox no longer has it. Once the driver has started, its credential is spent. */
   input(turn: TurnId): Promise<StoredTurnInput | null>;
+  /** Ends the processes left from before the turn, once per turn, so what is started after it survives the driver's start. */
+  sweep(turn: TurnId): Promise<void>;
   /** Idempotent: one driver per turn, ever. Only the driver's own answer is a result; a failed exec throws. */
   start(turn: TurnId): Promise<HostStart>;
   /** Calls `onLine` for each complete line after seq `after`, in order. */
@@ -119,18 +118,16 @@ const nonce = () => randomBytes(6).toString("hex");
 export const isGone = hasEnded;
 
 export interface DriverHostOptions {
-  bundle?: DriverBundle;
+  bundle: DriverBundle;
   root?: string;
   credsRoot?: string;
   /** Records raw ACP frames to the turn's acp.jsonl, for fixtures. */
   record?: boolean;
 }
 
-export function driverHost(sandboxes: SandboxClient, sandboxId: SandboxId, opts: DriverHostOptions = {}): DriverHost {
+export function driverHost(sandboxes: SandboxClient, sandboxId: SandboxId, opts: DriverHostOptions): DriverHost {
   const root = opts.root ?? FACTORY_ROOT;
-  let loaded: DriverBundle | undefined = opts.bundle;
-  const bundle = () => (loaded ??= loadDriverBundle());
-  const paths = (): BundlePaths => bundlePaths(root, bundle().sha12);
+  const paths = (): BundlePaths => bundlePaths(root, opts.bundle.sha12);
   const sh = (command: string) => sandboxes.execOrThrow(sandboxId, command);
 
   async function upload(path: string, data: string): Promise<string> {
@@ -144,8 +141,8 @@ export function driverHost(sandboxes: SandboxClient, sandboxId: SandboxId, opts:
     const present = await sandboxes.exec(sandboxId, `test -s ${q(b.driver)} && test -s ${q(b.reportMcp)}`);
     if (present.exitCode === 0) return;
     await sh(`install -d -m 0755 ${q(b.dir)} ${q(turnsDir(root))}`);
-    const driver = await upload(b.driver, bundle().driver);
-    const reportMcp = await upload(b.reportMcp, bundle().reportMcp);
+    const driver = await upload(b.driver, opts.bundle.driver);
+    const reportMcp = await upload(b.reportMcp, opts.bundle.reportMcp);
     await sh(`chmod 0644 ${q(driver)} ${q(reportMcp)} && mv -f ${q(reportMcp)} ${q(b.reportMcp)} && mv -f ${q(driver)} ${q(b.driver)}`);
   }
 
@@ -182,6 +179,10 @@ export function driverHost(sandboxes: SandboxClient, sandboxId: SandboxId, opts:
       const path = turnPaths(root, turn).input;
       if ((await sandboxes.exec(sandboxId, `test -f ${q(path)}`)).exitCode !== 0) return null;
       return StoredTurnInput.parse(JSON.parse(new TextDecoder().decode(await sandboxes.readFile(sandboxId, path))));
+    },
+
+    async sweep(turn) {
+      await sh(await invoke("sweep", turn));
     },
 
     async start(turn) {

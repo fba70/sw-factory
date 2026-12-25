@@ -6,7 +6,7 @@ test("the manifest asks for exactly the permissions the factory uses and subscri
   const manifest = appManifest("https://factory-web.onrender.com/some/path", "a1b2c3");
 
   expect(manifest).toEqual({
-    name: "Marshal Factory a1b2c3",
+    name: "SW FACTORY a1b2c3",
     url: "https://factory-web.onrender.com",
     redirect_url: "https://factory-web.onrender.com/setup/github-app/callback",
     setup_url: "https://factory-web.onrender.com/setup/github-app",

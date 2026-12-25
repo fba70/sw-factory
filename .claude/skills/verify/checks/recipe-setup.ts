@@ -6,11 +6,9 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Locator, Page } from "playwright";
 import { jobText, rebuildCheck, repeatedVersions, rows } from "../scripts/db";
-import { openDashboard, repoPill, reposPath } from "../scripts/drive";
+import { openDashboard, openInboxItem, repoPill, reposPath } from "../scripts/drive";
 import { serveFakeGitHub } from "../scripts/fake-github";
-import { needsPipeline, runEnv } from "../scripts/run";
-
-needsPipeline("recipe-setup");
+import { runEnv } from "../scripts/run";
 
 const TURN_BUDGET_MS = 600_000;
 const suffix = randomUUID().slice(0, 6);
@@ -119,8 +117,7 @@ try {
 
   await page.goto("/inbox");
   const items = page.getByRole("region", { name: "Inbox items" });
-  const failedItem = items.getByRole("listitem").filter({ hasText: repos.fails });
-  await failedItem.getByRole("button", { name: "Details for" }).click({ timeout: 30_000 });
+  await openInboxItem(page, repos.fails, 30_000);
   await items.getByRole("article").getByText("The repository's setup failed: a setup command failed (exit 20).").waitFor({ timeout: 30_000 });
   await capture("05-inbox-failed-setup", "main");
   note({ step: "the Inbox names the failed setup" });

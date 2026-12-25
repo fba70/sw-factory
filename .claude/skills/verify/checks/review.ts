@@ -4,9 +4,7 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { jobText, repeatedVersions, rows } from "../scripts/db";
 import { openDashboard } from "../scripts/drive";
-import { needsPipeline, runEnv } from "../scripts/run";
-
-needsPipeline("review");
+import { runEnv } from "../scripts/run";
 
 const task = `verify review ${new Date().toISOString()}`;
 const check = (ok: boolean, what: string) => {

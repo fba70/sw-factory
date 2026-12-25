@@ -7,7 +7,7 @@ describe("repo policy", () => {
   test("a model the harness does not offer, a model with no harness, and a cap out of bounds are refused", () => {
     expect(RepoPolicy.safeParse({ autonomy: "trial", maxRunning: 2, defaultHarness: "codex", defaultModel: "gpt-6.2-sol", requireBugbot: false }).success).toBe(true);
     expect(RepoPolicy.safeParse(DEFAULT_REPO_POLICY).success).toBe(true);
-    expect(messages({ ...DEFAULT_REPO_POLICY, defaultHarness: "codex", defaultModel: "grok-4.6" })).toEqual(["That harness does not offer this model. Pick one from the list."]);
+    expect(messages({ ...DEFAULT_REPO_POLICY, defaultHarness: "codex", defaultModel: "claude-opus-5-5" })).toEqual(["That harness does not offer this model. Pick one from the list."]);
     expect(messages({ ...DEFAULT_REPO_POLICY, defaultModel: "gpt-6.2-sol" })).toEqual(["That harness does not offer this model. Pick one from the list."]);
     expect(messages({ ...DEFAULT_REPO_POLICY, maxRunning: 0 })).toEqual(["At least one job must be able to run."]);
     expect(messages({ ...DEFAULT_REPO_POLICY, maxRunning: 51 })).toEqual(["At most 50 jobs can run at once."]);
@@ -16,7 +16,7 @@ describe("repo policy", () => {
 
   test("a repo with no default harness inherits, one with a harness brings its model", () => {
     expect(repoHarness(DEFAULT_REPO_POLICY)).toBeNull();
-    expect(repoHarness({ ...DEFAULT_REPO_POLICY, defaultHarness: "grok", defaultModel: "grok-4.6" })).toEqual({ harness: "grok", model: "grok-4.6" });
+    expect(repoHarness({ ...DEFAULT_REPO_POLICY, defaultHarness: "codex", defaultModel: "gpt-6.2-sol" })).toEqual({ harness: "codex", model: "gpt-6.2-sol" });
   });
 
   test("repoPolicyChanges names only the fields that differ, and the activity line labels them", () => {

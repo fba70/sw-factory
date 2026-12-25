@@ -28,7 +28,7 @@ test("with nothing priced the split falls back to turns and says so", () => {
 
 test("turns that reported neither a price nor tokens read not metered in the totals, never unpriced", () => {
   const unmetered = line({ model: { usd: null, tokens: null, unpricedTokens: null, unmeteredTurns: 2 }, turns: 2 });
-  const html = text(renderToString(<SpendSplitCard total={unmetered} usdPerHour={0.5} groupings={[{ id: "harness", label: "Harness", groups: [{ id: "cursor", label: "Cursor", line: unmetered }] }]} />));
+  const html = text(renderToString(<SpendSplitCard total={unmetered} usdPerHour={0.5} groupings={[{ id: "harness", label: "Harness", groups: [{ id: "codex", label: "Codex", line: unmetered }] }]} />));
   expect(html).toContain("Model spend not metered");
   expect(html).not.toContain("unpriced");
 });

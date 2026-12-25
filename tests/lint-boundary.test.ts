@@ -105,7 +105,7 @@ describe("apps/web write boundary", () => {
   test.each([
     ['import { connectDashboardPlatform } from "@factory/sandbox";\nexport const x = connectDashboardPlatform;', "no-restricted-imports"],
     ['import * as sandbox from "@factory/sandbox";\nexport const x = sandbox;', "no-restricted-imports"],
-    ['import { buildBaseSnapshot } from "@factory/sandbox";\nexport const x = buildBaseSnapshot;', "no-restricted-imports"],
+    ['import { vercelSandboxApi } from "@factory/sandbox";\nexport const x = vercelSandboxApi;', "no-restricted-imports"],
     ['export const x = () => import("@factory/sandbox");', "no-restricted-syntax"],
     ['export const x = () => import("@factory/driver/host");', "no-restricted-syntax"],
     ['import { driverHost } from "../../../../packages/driver/src/host";\nexport const x = driverHost;', "no-restricted-imports"],
@@ -156,7 +156,25 @@ describe("apps/web write boundary", () => {
 
   test("lets apps/web claim through intake, and workflows import the source link", async () => {
     expect(await coreErrors('import { intake } from "@factory/sources";\nexport const x = intake;', "apps/web/src/jobs/probe.ts")).toEqual([]);
-    expect(await coreErrors('import type { SourceLink } from "@factory/sources/link";\nexport type X = SourceLink;', "apps/workflows/src/probe.ts")).toEqual([]);
+    expect(await coreErrors('import type { SourceLink } from "@factory/sources/link";\nexport type X = SourceLink;', "packages/pipeline/src/probe.ts")).toEqual([]);
+  });
+
+  test.each([
+    ['import { runTaskSlice } from "@factory/pipeline";\nexport const x = runTaskSlice;', "apps/web/src/jobs/probe.ts", "no-restricted-imports"],
+    ['import { tick } from "@factory/pipeline/tick";\nexport const x = tick;', "apps/web/src/services.ts", "no-restricted-imports"],
+    ['import { start } from "workflow/api";\nexport const x = start;', "apps/web/src/jobs/probe.ts", "no-restricted-imports"],
+    ['import { workflowTasks } from "../pipeline/starter";\nexport const x = workflowTasks;', "apps/web/src/jobs/probe.ts", "no-restricted-imports"],
+    ['export const x = () => import("@factory/pipeline");', "apps/web/src/jobs/probe.ts", "no-restricted-syntax"],
+    ['export const x = () => import("../pipeline/slice");', "apps/web/src/jobs/probe.ts", "no-restricted-syntax"],
+    ['import { spawn } from "node:child_process";\nexport const x = spawn;', "apps/web/src/pipeline/probe.ts", "no-restricted-imports"],
+  ])("the dashboard may not reach pipeline code, which holds credentials: %p in %p", async (code, file, rule) => {
+    expect(await coreErrors(code, file)).toEqual([rule]);
+  });
+
+  test("lets the pipeline's own folder run tasks, and its three doors import that folder", async () => {
+    expect(await coreErrors('import { start } from "workflow/api";\nexport const x = [start, () => import("@factory/pipeline")];', "apps/web/src/pipeline/probe.ts")).toEqual([]);
+    for (const door of ["services.ts", "app/api/cron/tick/route.ts", "app/api/ops/tasks/route.ts"])
+      expect(await coreErrors('import { workflowTasks } from "./pipeline/starter";\nexport const x = workflowTasks;', `apps/web/src/${door}`)).toEqual([]);
   });
 
   test("allows the read and dispatch paths", async () => {
@@ -168,7 +186,7 @@ describe("apps/web write boundary", () => {
     expect(await coreErrors('import { deleteRepoSecret, listRepoSecrets, saveRepoSecret } from "@factory/db";\nexport const x = [deleteRepoSecret, listRepoSecrets, saveRepoSecret];', page)).toEqual([]);
     expect(await coreErrors('import { unsealRepoSecrets } from "@factory/db";\nexport const x = unsealRepoSecrets;', page)).toEqual(["no-restricted-imports"]);
     expect(await coreErrors('import * as db from "@factory/db";\nexport const x = db.unsealRepoSecrets;', page)).toContain("no-restricted-imports");
-    expect(await coreErrors('import { unsealRepoSecrets } from "@factory/db";\nexport const x = unsealRepoSecrets;', "apps/workflows/src/turn/probe.ts")).toEqual([]);
+    expect(await coreErrors('import { unsealRepoSecrets } from "@factory/db";\nexport const x = unsealRepoSecrets;', "packages/pipeline/src/turn/probe.ts")).toEqual([]);
   });
 });
 

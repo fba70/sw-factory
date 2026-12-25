@@ -24,8 +24,6 @@ The owner describes a change in the composer on `/` ([Home](./home.md)) and star
 
 ## Driving it with Playwright
 
-This recipe needs the pipeline, so it waits for step 4 of the move to Vercel ([SKILL.md](../SKILL.md)).
-
 Preconditions:
 
 - Baseline from the README. `node --import tsx .claude/skills/verify/checks/new-job.ts` runs the whole recipe below.
@@ -37,7 +35,7 @@ Preconditions:
 - **Reconnect.** Call `context.setOffline(true)` for a few seconds mid-turn, then `false`. The page shows `Reconnecting`, then `Live`, and the final row count matches a page that never went offline.
 - **Proof.** `db.ts job <id>` lists the events. `db.ts cursors <id>` prints nothing. The timeline has one row per displayed event and no row repeats.
 - **Setup.** Serve a fake GitHub whose repository holds `.factory/setup.json`, add it on `/repos` and wait for its recipe (see [Repositories](./repositories.md)), then pick it with `repoPill(page, <repo>)` and start a job. The rows above appear before `Turn 1 started`. The setup ran in `$FACTORY_LOCAL_SANDBOX_ROOT/workspace/<job key>/`, where a marker file the recipe wrote proves it. On the attempt stream `workspace.set_up` sits between `workspace.prepared` and `turn.started`. For a failing recipe, `getByLabel("Setup log")` holds the scrubbed end of the log, the attempt has no `turn.started`, and `turn.ended` reads `failed_setup`. `node --import tsx .claude/skills/verify/checks/recipe-setup.ts` runs both.
-- **Checks.** With a recipe that names checks and a saved secret, let turn 1 end, read the scratch head with `git -C $FACTORY_LOCAL_SANDBOX_ROOT/workspace/<job key> rev-parse HEAD`, and start `runChecks` with `{ job, attempt: 1, sha }` under `checksKey` through `localTasks(env)`. Wait for one `checks.finished` on the attempt stream. Reload the job page: `getByRole("region", { name: "Recipe checks" })` names the result on its button. Click the button to open the row, and `getByLabel("Lint output")` holds the scrubbed tail. `jobs.evidence` holds the summary, no event holds the value, and no `sandboxes/` entry names the `chk-…` sandbox. `node --import tsx .claude/skills/verify/checks/recipe-checks.ts` runs it.
+- **Checks.** With a recipe that names checks and a saved secret, let turn 1 end, read the scratch head with `git -C $FACTORY_LOCAL_SANDBOX_ROOT/workspace/<job key> rev-parse HEAD`, and start `runChecks` with `{ job, attempt: 1, sha }` under `checksKey` through `runTasks` in `scripts/tasks.ts`. Wait for one `checks.finished` on the attempt stream. Reload the job page: `getByRole("region", { name: "Recipe checks" })` names the result on its button. Click the button to open the row, and `getByLabel("Lint output")` holds the scrubbed tail. `jobs.evidence` holds the summary, no event holds the value, and no `sandboxes/` entry names the `chk-…` sandbox. `node --import tsx .claude/skills/verify/checks/recipe-checks.ts` runs it.
 
 ## Gotchas
 

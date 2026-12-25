@@ -1,4 +1,4 @@
-import { HARNESS_IDS, HARNESSES, type HarnessId, offersModel, type Principal, RepoFullName, turnCredentialSource } from "@factory/core";
+import { gatewayKeyOf, HARNESS_IDS, HARNESSES, type HarnessId, offersModel, type Principal, RepoFullName, turnCredentialSource } from "@factory/core";
 import { connectionMethod, type Db } from "@factory/db";
 import { TASK_MAX } from "@factory/events";
 import { intake, type IntakeDeps, type IntakeRefusal, type IntakeResult, uuidOf } from "@factory/sources";
@@ -19,7 +19,7 @@ export const NewJobForm = z
 export type NewJobForm = z.infer<typeof NewJobForm>;
 
 /** A turn on a harness with no credential ends `failed_not_connected`, so nothing may start on one or make it a default. */
-export const harnessConnected = async (db: Db, harness: HarnessId): Promise<boolean> => turnCredentialSource(harness, await connectionMethod(db, harness), null) !== null;
+export const harnessConnected = async (db: Db, harness: HarnessId): Promise<boolean> => turnCredentialSource(harness, await connectionMethod(db, harness), null, gatewayKeyOf(process.env) !== null) !== null;
 
 export async function notConnected(db: Db, form: NewJobForm): Promise<string | null> {
   if (form.harness === undefined || (await harnessConnected(db, form.harness))) return null;

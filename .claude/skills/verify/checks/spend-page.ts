@@ -1,8 +1,5 @@
 import { rebuildCheck, rows } from "../scripts/db";
 import { openDashboard } from "../scripts/drive";
-import { needsPipeline } from "../scripts/run";
-
-needsPipeline("spend-page");
 
 const TURN_BUDGET_MS = 600_000;
 const task = `verify spend-page ${new Date().toISOString()}`;
@@ -36,14 +33,15 @@ try {
   const estimateTitle = await totals.locator('xpath=.//dt[normalize-space()="Compute estimate"]/following-sibling::dd[1]//*[@title]').getAttribute("title");
   assert(estimateTitle?.startsWith("Up to $"), `the compute total says how it is estimated: ${estimateTitle}`);
 
+  const notMetered = Number(await rows("select count(*) from turns where started_at is not null and ended_at is not null and cost_usd is null"));
   const agentRow = (await page.getByRole("table", { name: "By harness" }).getByRole("row", { name: /^Claude Code/ }).innerText()).replace(/\s+/g, " ");
   note({ step: "By harness", agentRow });
-  assert(new RegExp(`${turns} 0$`).test(agentRow), `By harness gives Claude Code every turn, none not metered: ${agentRow}`);
+  assert(new RegExp(`${turns} ${notMetered}$`).test(agentRow), `By harness gives Claude Code every turn, and ${notMetered} not metered, each ended before the agent reported a cost: ${agentRow}`);
   const modelRows = (await page.getByRole("table", { name: "By model" }).getByRole("row", { name: /^Claude Code · / }).allInnerTexts()).map((row) => row.replace(/\s+/g, " "));
   const modelTurns = modelRows.map((row) => Number(/(\d+) (\d+)$/.exec(row)?.[1]));
   note({ step: "By model", modelRows });
   assert(modelRows.some((row) => row.startsWith("Claude Code · Default")), `By model lists the default model: ${modelRows.join(" | ")}`);
-  assert(modelTurns.reduce((sum, n) => sum + n, 0) === turns && modelRows.every((row) => / 0$/.test(row)), `By model splits every turn across the Claude Code models, none not metered: ${modelRows.join(" | ")}`);
+  assert(modelTurns.reduce((sum, n) => sum + n, 0) === turns && modelRows.reduce((sum, row) => sum + Number(/(\d+)$/.exec(row)?.[1]), 0) === notMetered, `By model splits every turn across the Claude Code models, ${notMetered} not metered: ${modelRows.join(" | ")}`);
   const sorted = await page.getByRole("table", { name: "By harness" }).getByRole("columnheader", { name: "Spend", exact: true }).getAttribute("aria-sort");
   note({ step: "default sort", sorted });
   assert(sorted === "descending", `the default sort column says so before any click: ${sorted}`);

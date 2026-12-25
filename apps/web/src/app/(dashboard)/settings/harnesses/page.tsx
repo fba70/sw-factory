@@ -1,4 +1,4 @@
-import { HARNESSES, isLiveLogin, isLoginProviderId, PROVIDER_IDS } from "@factory/core";
+import { gatewayKeyOf, HARNESSES, isLiveLogin, isLoginProviderId, PROVIDER_IDS } from "@factory/core";
 import { latestLogins, listConnections } from "@factory/db";
 import { ProviderCard } from "@/components/connect/harness-card";
 import { LoginPoller } from "@/components/connect/login-panel";
@@ -33,7 +33,7 @@ export default async function HarnessesPage({ searchParams }: { searchParams: Pr
           </p>
         ) : null}
         {PROVIDER_IDS.map((id) => (
-          <ProviderCard key={id} spec={HARNESSES[id]} provider={id} connection={connections.get(id) ?? null} login={isLoginProviderId(id) ? (logins.get(id) ?? null) : null} now={now} />
+          <ProviderCard key={id} spec={HARNESSES[id]} provider={id} connection={connections.get(id) ?? null} login={isLoginProviderId(id) ? (logins.get(id) ?? null) : null} gatewayReady={gatewayKeyOf(process.env) !== null} now={now} />
         ))}
       </div>
     </>

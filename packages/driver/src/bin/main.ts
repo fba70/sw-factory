@@ -1,6 +1,6 @@
 import { CommandId, TurnId } from "@factory/core";
 import { spawn } from "node:child_process";
-import { closeSync, existsSync, fchmodSync, openSync, readFileSync, readSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, fchmodSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
@@ -113,6 +113,14 @@ function killEscapedProcesses(): void {
   if (uid !== 0) killUidProcesses(uid);
 }
 
+/** Clears the last turn's processes before the recipe's start commands run, which `start` must then leave alone. */
+function sweep(paths: TurnPaths): void {
+  if (existsSync(paths.swept)) return;
+  killEscapedProcesses();
+  mkdirSync(paths.dir, { recursive: true, mode: 0o755 });
+  writeFileSync(paths.swept, "", { mode: 0o600 });
+}
+
 async function start(paths: TurnPaths): Promise<StartResult> {
   const input = readInput(paths);
   if (input === "missing") return { kind: "no_input" };
@@ -122,7 +130,7 @@ async function start(paths: TurnPaths): Promise<StartResult> {
   if (owner.kind === "alive") return { kind: "running", pid: owner.owner.pid };
   if (owner.kind === "dead") return endsWithTerminal(paths.log) ? { kind: "finished" } : { kind: "lost" };
 
-  killEscapedProcesses();
+  if (!existsSync(paths.swept)) killEscapedProcesses();
   const err = openSync(paths.err, "a", 0o600);
   fchmodSync(err, 0o600);
   const child = spawn(process.execPath, [driverPath, "run", paths.dir.slice(paths.dir.lastIndexOf("/") + 1)], { detached: true, stdio: ["ignore", err, err] });
@@ -247,6 +255,8 @@ async function main(): Promise<void> {
   const turn = TurnId.parse(turnArg);
   const paths = turnPaths(root, turn);
   switch (command) {
+    case "sweep":
+      return sweep(paths);
     case "start":
       return void (await print(`${JSON.stringify(await start(paths))}\n`));
     case "run":
@@ -263,7 +273,7 @@ async function main(): Promise<void> {
     case "screenshots":
       return screenshots(paths, turn, flags);
     default:
-      process.stderr.write("usage: driver.mjs start|run|follow|reap|changes|screenshots <turn> [--after <seq> --max-ms <ms>] [<base sha> --max-files <n> --max-bytes <n> --max-file-bytes <n>] [<name.png>...] | exec-command <id> <workspace> <base64 text> | stop-command <id>\n");
+      process.stderr.write("usage: driver.mjs sweep|start|run|follow|reap|changes|screenshots <turn> [--after <seq> --max-ms <ms>] [<base sha> --max-files <n> --max-bytes <n> --max-file-bytes <n>] [<name.png>...] | exec-command <id> <workspace> <base64 text> | stop-command <id>\n");
       process.exitCode = 2;
   }
 }

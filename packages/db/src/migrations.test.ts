@@ -87,7 +87,7 @@ describeDb("migrations one deploy at a time", () => {
         [hash],
       );
 
-      stage(journal.entries);
+      stage(journal.entries.slice(0, lease + 1));
       await migrate(database.url, { migrationsFolder: staged });
 
       const { rows } = await client.query("select status, error from base_snapshots order by id");

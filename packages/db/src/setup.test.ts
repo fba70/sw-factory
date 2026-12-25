@@ -1,15 +1,15 @@
-import { actorOf, BaseSnapshotBuildId, ProvisionHash, RepoFullName, SandboxGroupId, SnapshotId } from "@factory/core";
+import { actorOf, RepoFullName } from "@factory/core";
 import { describeDb, freshDatabase, NO_LIMIT, type TestDatabase } from "@factory/testing";
 import { afterAll, beforeAll, expect, test } from "@factory/testing/test";
 import { randomBytes, randomUUID } from "node:crypto";
-import { eq, sql } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { saveConnection } from "./connections";
 import { saveGitHubApp, setWebhookSecret } from "./github-app";
 import { claimJob } from "./jobs";
 import { migrate } from "./migrate";
 import { createDatabase, type Database } from "./pool";
 import { seedRepo } from "./repos";
-import { accounts, baseSnapshots, events, repos, users } from "./schema";
+import { accounts, events, repos, users } from "./schema";
 import { sealingKeysFrom } from "./sealed";
 import { confirmKeyBackup } from "./key-backup";
 import { loadSetupFacts } from "./setup";
@@ -18,6 +18,7 @@ const keys = sealingKeysFrom({ FACTORY_ENCRYPTION_KEY: randomBytes(32).toString(
 const SECRET = "setup-test";
 const REPO = RepoFullName.parse("acme/web");
 const OWNER = "owner-without-github";
+const BARE = { gatewayKey: false, agentImage: false };
 
 describeDb("the setup facts on Postgres", () => {
   let database: TestDatabase;
@@ -37,21 +38,21 @@ describeDb("the setup facts on Postgres", () => {
       { id: "holder", name: "Octo Cat", email: "octocat@example.test" },
       { id: "bare", name: "Mona", email: "mona@example.test" },
     ]);
-    expect((await loadSetupFacts(pg.db, keys, false, "holder")).gitHubAccount).toBe(false);
+    expect((await loadSetupFacts(pg.db, keys, BARE, "holder")).gitHubAccount).toBe(false);
     await pg.db.insert(accounts).values({ id: "acc-1", userId: "holder", providerId: "github", accountId: "583231", login: "octocat" });
-    expect((await loadSetupFacts(pg.db, keys, false, "holder")).gitHubAccount).toBe(true);
-    expect((await loadSetupFacts(pg.db, keys, false, "bare")).gitHubAccount).toBe(false);
+    expect((await loadSetupFacts(pg.db, keys, BARE, "holder")).gitHubAccount).toBe(true);
+    expect((await loadSetupFacts(pg.db, keys, BARE, "bare")).gitHubAccount).toBe(false);
   });
 
   test("each fact turns true from the row the step's own page writes", async () => {
-    expect(await loadSetupFacts(pg.db, keys, false, OWNER)).toEqual({
+    expect(await loadSetupFacts(pg.db, keys, BARE, OWNER)).toEqual({
       gitHubAccount: false,
       keyBackedUp: false,
       gitHubApp: false,
       webhookSecret: false,
       providerConnected: false,
-      serverKey: false,
-      baseSnapshot: "not_started",
+      gatewayKey: false,
+      agentImage: false,
       enabledRepo: false,
       anyJob: false,
       linear: "none",
@@ -59,27 +60,19 @@ describeDb("the setup facts on Postgres", () => {
     });
 
     await saveGitHubApp(pg.db, keys, { appId: 1, slug: "marshal-factory", htmlUrl: "https://github.com/apps/marshal-factory", ownerLogin: "octocat", clientId: "Iv1.1" }, { clientSecret: "c", webhookSecret: null, privateKey: "k" });
-    expect(await loadSetupFacts(pg.db, keys, true, OWNER)).toMatchObject({ gitHubApp: true, webhookSecret: false, serverKey: true });
+    expect(await loadSetupFacts(pg.db, keys, { gatewayKey: true, agentImage: true }, OWNER)).toMatchObject({ gitHubApp: true, webhookSecret: false, gatewayKey: true, agentImage: true });
 
     await setWebhookSecret(pg.db, keys, SECRET);
-    expect((await loadSetupFacts(pg.db, keys, false, OWNER)).webhookSecret).toBe(true);
+    expect((await loadSetupFacts(pg.db, keys, BARE, OWNER)).webhookSecret).toBe(true);
 
     await saveConnection(pg.db, keys, "codex", { method: "api_key", apiKey: "sk-test-4f2a" }, actorOf("owner-1"));
-    await pg.db.insert(baseSnapshots).values({
-      id: BaseSnapshotBuildId.parse(`base_${randomUUID()}`),
-      provisionHash: ProvisionHash.parse(randomBytes(32).toString("hex")),
-      sandboxGroupId: SandboxGroupId.parse("sbg-dc2crkm7bikc73899050"),
-      status: "ready",
-      snapshotId: SnapshotId.parse("snp-dc2crkm7bikc73899050"),
-      finishedAt: sql`now()`,
-    });
     await seedRepo(pg.db, REPO);
     await pg.db.update(repos).set({ enabled: false });
-    expect(await loadSetupFacts(pg.db, keys, false, OWNER)).toMatchObject({ providerConnected: true, baseSnapshot: "ready", enabledRepo: false, anyJob: false });
+    expect(await loadSetupFacts(pg.db, keys, BARE, OWNER)).toMatchObject({ providerConnected: true, enabledRepo: false, anyJob: false });
 
     await pg.db.update(repos).set({ enabled: true });
     await claimJob(pg.db, { source: "dashboard", externalId: randomUUID(), task: "first job", repo: REPO, claimedBy: "test" }, NO_LIMIT);
-    expect(await loadSetupFacts(pg.db, keys, false, OWNER)).toMatchObject({ enabledRepo: true, anyJob: true });
+    expect(await loadSetupFacts(pg.db, keys, BARE, OWNER)).toMatchObject({ enabledRepo: true, anyJob: true });
   });
 
   test("the key backup fact turns true once the owner confirms, and a second confirmation writes nothing", async () => {
@@ -88,10 +81,10 @@ describeDb("the setup facts on Postgres", () => {
       { id: "rebound", name: "Next Owner", email: "rebound@example.test" },
     ]);
     const confirmations = () => pg.db.select({ stream: events.stream, payload: events.payload }).from(events).where(eq(events.type, "key_backup.confirmed"));
-    expect((await loadSetupFacts(pg.db, keys, false, "keeper")).keyBackedUp).toBe(false);
+    expect((await loadSetupFacts(pg.db, keys, BARE, "keeper")).keyBackedUp).toBe(false);
     const requestId = randomUUID();
     expect(await confirmKeyBackup(pg.db, "keeper", requestId)).toBe("confirmed");
-    expect((await loadSetupFacts(pg.db, keys, false, "keeper")).keyBackedUp).toBe(true);
+    expect((await loadSetupFacts(pg.db, keys, BARE, "keeper")).keyBackedUp).toBe(true);
     expect(await confirmKeyBackup(pg.db, "keeper", requestId)).toBe("already");
     expect(await confirmKeyBackup(pg.db, "keeper", randomUUID()), "any later press, whatever its request").toBe("already");
     expect(await confirmKeyBackup(pg.db, "rebound", randomUUID()), "a rebound owner finds the first confirmation").toBe("already");

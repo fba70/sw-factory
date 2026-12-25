@@ -1,9 +1,6 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { rebuildCheck, rows } from "../scripts/db";
 import { openDashboard } from "../scripts/drive";
-import { needsPipeline } from "../scripts/run";
-
-needsPipeline("jobs-list");
 
 const TURN_BUDGET_MS = 600_000;
 const stamp = new Date().toISOString();

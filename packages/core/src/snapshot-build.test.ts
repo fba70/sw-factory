@@ -1,5 +1,5 @@
 import { describe, expect, test } from "@factory/testing/test";
-import { ProvisionHash, RepoFullName, SandboxGroupId } from "./ids";
+import { ProvisionHash, RepoFullName } from "./ids";
 import { type Recipe, RecipeHash } from "./recipe";
 import { snapshotBuildState, truncatedWarmFiles, WarmKey, warmBuildKey, warmFileLines, warmKeyText, warmRebuildKey, warmSnapshotState } from "./snapshot-build";
 
@@ -10,7 +10,7 @@ const tree = [
   { path: "apps/web/package-lock.json", sha: "c1" },
   { path: ".factory/setup.json", sha: "d1" },
 ];
-const parts = { provisionHash: ProvisionHash.parse("1".repeat(64)), groupId: SandboxGroupId.parse("sbg-one"), recipeHash: RecipeHash.parse("2".repeat(64)), warmFiles: "f".repeat(64) };
+const parts = { provisionHash: ProvisionHash.parse("1".repeat(64)), recipeHash: RecipeHash.parse("2".repeat(64)), warmFiles: "f".repeat(64) };
 
 describe("warm key", () => {
   test("names only the files the warm key matches, sorted, with their blob shas", () => {
@@ -28,11 +28,10 @@ describe("warm key", () => {
     expect(warmFileLines({ ...recipe, warmKey: ["src/**"] }, tree)).toEqual([".factory/setup.json:d1", "src/a.ts:a1"]);
   });
 
-  test("the key text changes with the base, the group, the recipe and the files, and with nothing else", () => {
+  test("the key text changes with the image, the recipe and the files, and with nothing else", () => {
     const text = warmKeyText(parts);
     expect(warmKeyText({ ...parts })).toBe(text);
     expect(warmKeyText({ ...parts, provisionHash: ProvisionHash.parse("3".repeat(64)) })).not.toBe(text);
-    expect(warmKeyText({ ...parts, groupId: SandboxGroupId.parse("sbg-two") })).not.toBe(text);
     expect(warmKeyText({ ...parts, recipeHash: RecipeHash.parse("4".repeat(64)) })).not.toBe(text);
     expect(warmKeyText({ ...parts, warmFiles: truncatedWarmFiles("abc") })).not.toBe(text);
   });
@@ -41,8 +40,8 @@ describe("warm key", () => {
     const key = WarmKey.parse("9".repeat(64));
     const at = new Date("2026-12-08T10:15:00Z");
     const repo = RepoFullName.parse("acme/web");
-    expect(warmBuildKey(repo, key, parts.groupId, 0, at)).toBe(`buildWarmSnapshot:acme/web:999999999999:sbg-one:0:${Math.floor(at.getTime() / 3_600_000)}`);
-    expect(warmBuildKey(repo, key, parts.groupId, 1, at)).not.toBe(warmBuildKey(repo, key, parts.groupId, 0, at));
+    expect(warmBuildKey(repo, key, 0, at)).toBe(`buildWarmSnapshot:acme/web:999999999999:0:${Math.floor(at.getTime() / 3_600_000)}`);
+    expect(warmBuildKey(repo, key, 1, at)).not.toBe(warmBuildKey(repo, key, 0, at));
     expect(warmRebuildKey("req-1")).toBe("buildWarmSnapshot:rebuild:req-1");
   });
 

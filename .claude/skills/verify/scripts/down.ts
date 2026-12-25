@@ -19,10 +19,11 @@ async function stop(dir: string, name: string): Promise<void> {
 export async function bringDown(): Promise<void> {
   const dir = runDir();
   const env = runEnv(dir);
-  await Promise.all([stop(dir, "web"), stop(dir, "mail")]);
+  await Promise.all([stop(dir, "timer"), stop(dir, "web"), stop(dir, "mail")]);
   await dropRunDatabase(env.VERIFY_DATABASE ?? "");
   console.log(`verify: dropped ${env.VERIFY_DATABASE}`);
   rmSync(env.FACTORY_LOCAL_SANDBOX_ROOT || join(dir, "sandbox"), { recursive: true, force: true });
+  rmSync(join(dir, "workflow-data"), { recursive: true, force: true });
   // The settings hold a database password and the states hold sessions, so they go last: until the drop they are the only way back.
   for (const file of ["owner.json", "hubot.json", "env"]) rmSync(join(dir, file), { force: true });
   if (lstatSync(CURRENT, { throwIfNoEntry: false }) && basename(readlinkSync(CURRENT)) === basename(dir)) rmSync(CURRENT);

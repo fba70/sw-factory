@@ -93,7 +93,6 @@ async function slackCanStillResolve(tx: Tx, job: JobId): Promise<boolean> {
 }
 
 async function pruneJob(tx: Tx, job: JobId, awake: readonly SettledWindow[]): Promise<void> {
-  const turnsOfJob = sql`(select id from turns where job = ${job})`;
   const awakeUntil = awake.length === 0 ? null : new Date(Math.max(...awake.map((w) => w.to))).toISOString();
   await tx.execute(sql`
     insert into pruned_jobs (id, source, repo, title, harness, model, stage, attempts, pr_number, pr_url, stop_reason, claimed_at, finished_at, archived_at, awake, awake_until)
@@ -110,8 +109,6 @@ async function pruneJob(tx: Tx, job: JobId, awake: readonly SettledWindow[]): Pr
     from turns t join jobs j on j.id = t.job
     where t.job = ${job}
     on conflict (id) do nothing`);
-  await tx.execute(sql`delete from llm_calls where turn_id in ${turnsOfJob}`);
-  await tx.execute(sql`delete from llm_closed_turns where turn_id in ${turnsOfJob}`);
   await tx.execute(sql`delete from events where job = ${job}`);
   await tx.delete(merges).where(eq(merges.job, job));
   await tx.delete(attempts).where(eq(attempts.job, job));

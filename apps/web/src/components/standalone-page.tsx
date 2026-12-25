@@ -1,16 +1,13 @@
 import type { ReactNode } from "react";
-import { WORDMARK } from "./ascii/art";
+import { APP_TITLE } from "@/lib/page-title";
 import { AsciiArt } from "./ascii/ascii-art";
-import { Logo } from "./brand/logo";
 
-export function StandalonePage({ mark = WORDMARK, children }: { mark?: string; children: ReactNode }) {
+/** `mark` is block-letter art shown in place of the app's name. */
+export function StandalonePage({ mark, children }: { mark?: string; children: ReactNode }) {
   return (
     <main className="flex min-h-dvh items-center justify-center px-6 py-16">
       <div className="flex w-full max-w-sm flex-col gap-8">
-        <div className="flex flex-col gap-5">
-          <Logo className="text-foreground/80" />
-          <AsciiArt art={mark} className="text-[10px] text-foreground opacity-80" />
-        </div>
+        {mark ? <AsciiArt art={mark} className="text-[10px] text-foreground opacity-80" /> : <p className="text-3xl font-semibold tracking-tight">{APP_TITLE}</p>}
         {children}
       </div>
     </main>

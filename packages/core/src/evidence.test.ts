@@ -1,5 +1,5 @@
 import { describe, expect, test } from "@factory/testing/test";
-import { evidenceLine, outputTail, parseSummary, planChecks, runChecks, supersededHead } from "./evidence";
+import { evidenceCheckOf, evidenceLine, outputTail, parseSummary, planChecks, supersededHead } from "./evidence";
 
 const SHA_A = "a".repeat(40);
 const SHA_B = "b".repeat(40);
@@ -93,26 +93,11 @@ describe("evidenceLine", () => {
   });
 });
 
-describe("runChecks", () => {
-  test("runs every check after a failure, records a failed setup first, and times each with the given clock", async () => {
-    const ran: string[] = [];
-    let clock = 1_000;
-    const results = await runChecks(
-      { setup: ["bun install"], checks: [{ name: "test", command: "bun test" }, { name: "lint", command: "bun run lint" }], envNames: [] },
-      async (command) => {
-        ran.push(command);
-        clock += 250;
-        return command === "bun run lint" ? { exitCode: 0, output: "clean" } : { exitCode: 1, output: "boom" };
-      },
-      { now: () => clock },
-    );
-    expect(ran).toEqual(["bun install", "bun test", "bun run lint"]);
-    expect(results.map((r) => [r.name, r.passed, r.durationMs])).toEqual([
-      ["custom", false, 250],
-      ["test", false, 250],
-      ["lint", true, 250],
-    ]);
-  });
+test("evidenceCheckOf times a check from its start to its end, and only exit 0 passes", () => {
+  const check = (exitCode: number | null) =>
+    evidenceCheckOf({ name: "test", command: "npm test" }, { exitCode, output: "the key is hunter2hunter2", startedAt: new Date(1_000), endedAt: new Date(1_250) }, { secrets: ["hunter2hunter2"] });
+  expect(check(0)).toEqual({ name: "test", command: "npm test", exitCode: 0, startedAt: new Date(1_000).toISOString(), durationMs: 250, outputTail: "the key is [redacted]", passed: true });
+  expect([check(1).passed, check(null).passed]).toEqual([false, false]);
 });
 
 test("a head is superseded once another head's checks started after its own", () => {

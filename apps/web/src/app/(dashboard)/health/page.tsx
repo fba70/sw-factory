@@ -1,10 +1,9 @@
-import { can, type FailureStreak, HARNESSES, type HealthReadings, healthOf, type Source, type SweepGroup, type TickStep, worstLevel } from "@factory/core";
-import { type BuildMark, newestBaseSnapshotOverview, snapshotHistory } from "@factory/db";
+import { can, type FailureStreak, HARNESSES, type HealthReadings, healthOf, type Source, type TickStep, worstLevel } from "@factory/core";
+import { type BuildMark, type RepoBuilds, snapshotHistory } from "@factory/db";
 import { ChevronRightIcon, CheckIcon, CircleAlertIcon } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { BaseSnapshotCard } from "@/components/base-snapshot-card";
-import { type BarBuild, type BarImage, BuildBars, type ImageState } from "@/components/health/build-bars";
+import { type BarBuild, type BarImage, BuildBars } from "@/components/health/build-bars";
 import { BUILD_SLOTS } from "@/components/health/build-slots";
 import { type ConsoleCheck, HealthConsole } from "@/components/health/health-console";
 import { Page } from "@/components/shell/page";
@@ -76,17 +75,17 @@ function Sources({ r, now }: { r: HealthReadings; now: Date }) {
   );
 }
 
-/** Which harnesses can run, and on what: the server key runs Claude Code with no saved connection. */
+/** Which harnesses can run, and on what: the gateway key runs Claude Code and Codex with no saved connection. */
 function connectionsReading(r: HealthReadings): string {
-  const runs = [...(r.serverKey ? [`${HARNESSES.claude.label} on the server key`] : []), ...r.connections.map((c) => `${HARNESSES[c.provider].label} on ${METHOD_ON[c.method]}`)];
+  const runs = [...(r.gatewayKey ? [`${HARNESSES.claude.label} and ${HARNESSES.codex.label} on AI Gateway`] : []), ...r.connections.map((c) => `${HARNESSES[c.provider].label} on ${METHOD_ON[c.method]}`)];
   return runs.length > 0 ? runs.join(" · ") : "No harness can run";
 }
 
 function Connections({ r, now }: { r: HealthReadings; now: Date }) {
   return (
     <Rows>
-      <dt>Claude Code server key</dt>
-      <dd data-server-key={r.serverKey}>{r.serverKey ? "Set" : "Not set"}</dd>
+      <dt>AI Gateway key</dt>
+      <dd data-gateway-key={r.gatewayKey}>{r.gatewayKey ? "Set" : "Not set"}</dd>
       {r.connections.map((c) => (
         <div key={c.provider} className="contents" data-provider={c.provider}>
           <dt>{HARNESSES[c.provider].label}</dt>
@@ -100,31 +99,12 @@ function Connections({ r, now }: { r: HealthReadings; now: Date }) {
   );
 }
 
-function groupLine(group: SweepGroup): string {
-  if (group.state === "not_listed") return "Not found in the sandbox workspace";
-  if (group.state === "list_failed") return "Unknown, the sandbox group list could not be read";
-  if (group.state === "invalid_id") return "Unknown, the configured sandbox group is not a group id";
-  if (group.limit === "none") return `${group.inGroup} live. The group has no reported limit.`;
-  if (group.limit === "unreadable") return `${group.inGroup} live. The group's limit could not be read.`;
-  return `${group.inGroup} of ${group.limit} live`;
-}
-
-function groupShort(group: SweepGroup): string {
-  if (group.state !== "counted") return "Group count unknown";
-  return typeof group.limit === "number" ? `${group.inGroup} of ${group.limit} live` : `${group.inGroup} live`;
-}
-
 function Sandboxes({ r, now }: { r: HealthReadings; now: Date }) {
   if (!r.sweep) return <p className="text-muted-foreground">Reconcile records the count every 10 minutes.</p>;
-  const { listed, group } = r.sweep.reading;
   return (
     <Rows>
-      <dt>Factory group</dt>
-      <dd data-group={group.state} {...(group.state === "counted" ? { "data-in-group": group.inGroup, "data-limit": group.limit } : {})}>
-        {groupLine(group)}
-      </dd>
-      <dt>Workspace</dt>
-      <dd>{listed} live</dd>
+      <dt>In the project</dt>
+      <dd data-listed={r.sweep.reading.listed}>{r.sweep.reading.listed} live</dd>
       <dt>Counted</dt>
       <dd>
         <When at={r.sweep.at} now={now} />
@@ -167,53 +147,34 @@ function Reconcile({ r, now, owner }: { r: HealthReadings; now: Date; owner: boo
   );
 }
 
-const BASE = { ready: "Ready", building: "Building", not_started: "Not built yet", failed: "Last build failed", exhausted: "3 builds failed in a row" } as const;
-
-/** `base` replaces the plain Base row for an owner, who can see a failed build's error and start it again. */
-function Snapshots({ r, base }: { r: HealthReadings; base: ReactNode }) {
+function Snapshots({ r }: { r: HealthReadings }) {
   return (
-    <>
-      {base}
-      {base && r.warm.length === 0 ? null : (
-        <Rows>
-          {base ? null : (
-            <>
-              <dt>Base</dt>
-              <dd data-base={r.base}>{BASE[r.base]}</dd>
-            </>
-          )}
-          {r.warm.map((w) => (
-            <div key={w.repo} className="contents" data-warm={w.repo}>
-              <dt>{w.repo}</dt>
-              <dd data-warm-state={w.state}>{warmLine(w)}</dd>
-            </div>
-          ))}
-        </Rows>
-      )}
-    </>
+    <Rows>
+      <dt>Agent image</dt>
+      <dd className="break-all" data-agent-image={r.image === null ? "missing" : "set"}>
+        {r.image === null ? "Not set" : <span className="font-mono text-xs">{r.image}</span>}
+      </dd>
+      {r.warm.map((w) => (
+        <div key={w.repo} className="contents" data-warm={w.repo}>
+          <dt>{w.repo}</dt>
+          <dd data-warm-state={w.state}>{warmLine(w)}</dd>
+        </div>
+      ))}
+    </Rows>
   );
 }
-
-const BASE_IMAGE: Record<HealthReadings["base"], ImageState> = { ready: "ready", building: "building", not_started: "waiting", failed: "failed", exhausted: "failed" };
 
 const barsOf = (builds: readonly BuildMark[], owner: boolean): BarBuild[] =>
   builds.map((b) => ({ id: b.id, status: b.status, startedAt: b.startedAt, finishedAt: b.finishedAt, error: owner && b.error ? (b.error.split("\n", 1)[0] ?? null) : null }));
 
-function imagesOf(r: HealthReadings, history: Awaited<ReturnType<typeof snapshotHistory>>, owner: boolean): BarImage[] {
-  const warm = r.warm.map((w): BarImage => {
-    return { id: w.repo, name: w.repo, detail: "warm snapshot", state: warmLabel(w.state), builds: barsOf(history.warm.find((h) => h.repo === w.repo)?.builds ?? [], owner) };
-  });
-  if (history.base.length === 0 && warm.length === 0) return [];
-  return [{ id: "base", name: "Base image", detail: "every sandbox starts here", state: BASE_IMAGE[r.base], builds: barsOf(history.base, owner) }, ...warm];
-}
+const imagesOf = (r: HealthReadings, history: readonly RepoBuilds[], owner: boolean): BarImage[] =>
+  r.warm.map((w) => ({ id: w.repo, name: w.repo, detail: "warm snapshot", state: warmLabel(w.state), builds: barsOf(history.find((h) => h.repo === w.repo)?.builds ?? [], owner) }));
 
-const baseNotice = (base: string | string[] | undefined) => (base === "started" || base === "not_started" ? base : null);
-
-export default async function HealthPage({ searchParams }: { searchParams: Promise<{ base?: string | string[] }> }) {
+export default async function HealthPage() {
   const me = await requirePrincipal();
   const owner = can(me.role, "change_settings");
   const now = new Date();
-  const [r, overview, history, { base }] = await Promise.all([healthReadings(now, { askGitHub: owner }), owner ? newestBaseSnapshotOverview(db().db) : null, snapshotHistory(db().db, BUILD_SLOTS), searchParams]);
+  const [r, history] = await Promise.all([healthReadings(now, { askGitHub: owner }), snapshotHistory(db().db, BUILD_SLOTS)]);
   const health = healthOf(r, now);
   const levels = Object.values(health).map((section) => section.level);
   const overall = worstLevel(levels);
@@ -221,7 +182,7 @@ export default async function HealthPage({ searchParams }: { searchParams: Promi
   const fix = (href: string, label: string) => (owner ? <FixLink href={href}>{label}</FixLink> : null);
   const lastDelivery = r.sources.reduce<Date | null>((newest, source) => (source.last && (!newest || source.last.at > newest) ? source.last.at : newest), null);
   const lastSaved = r.connections.reduce<Date | null>((newest, c) => (!newest || c.updatedAt > newest ? c.updatedAt : newest), null);
-  const newestBase = history.base.at(-1);
+  const newestBuild = history.flatMap((repo) => repo.builds).reduce<Date | null>((newest, { startedAt, finishedAt }) => (!newest || (finishedAt ?? startedAt) > newest ? (finishedAt ?? startedAt) : newest), null);
   const warmReady = r.warm.filter((w) => w.ready).length;
 
   const checks: ConsoleCheck[] = [
@@ -251,7 +212,7 @@ export default async function HealthPage({ searchParams }: { searchParams: Promi
       title: "Sandboxes",
       description: "Live sandboxes, from the last sweep.",
       ...health.sandboxes,
-      reading: r.sweep ? `${groupShort(r.sweep.reading.group)} · ${r.sweep.reading.listed} in the workspace` : "No sweep yet",
+      reading: r.sweep ? `${r.sweep.reading.listed} live` : "No sweep yet",
       updated: whenOr(r.sweep?.at, now),
       detail: <Sandboxes r={r} now={now} />,
       fix: null,
@@ -269,12 +230,11 @@ export default async function HealthPage({ searchParams }: { searchParams: Promi
     {
       id: "snapshots",
       title: "Snapshots",
-      description: "The base image, a sandbox snapshot every sandbox starts from, and each repo's warm snapshot.",
+      description: "The agent image a sandbox starts from, and each repo's warm snapshot built on it.",
       ...health.snapshots,
-      reading: `Base: ${BASE[r.base].toLowerCase()}${r.warm.length > 0 ? ` · ${warmReady} of ${plural(r.warm.length, "repo")} warm` : ""}`,
-      updated: whenOr(newestBase?.finishedAt ?? newestBase?.startedAt, now),
-      detail: <Snapshots r={r} base={owner ? <BaseSnapshotCard overview={overview} notice={baseNotice(base)} ticking={r.tick !== null} /> : null} />,
-      // Repositories fixes a warm snapshot, never the base image, which the detail's own Build again restarts.
+      reading: `Agent image: ${r.image === null ? "not set" : "set"}${r.warm.length > 0 ? ` · ${warmReady} of ${plural(r.warm.length, "repo")} warm` : ""}`,
+      updated: newestBuild ? <When at={newestBuild} now={now} /> : null,
+      detail: <Snapshots r={r} />,
       fix: r.warm.some((w) => !w.ready) ? fix("/repos", "Open Repositories") : null,
     },
   ];
@@ -303,7 +263,7 @@ export default async function HealthPage({ searchParams }: { searchParams: Promi
         </span>
       }
     >
-      <HealthConsole checks={checks} opening={baseNotice(base) ? "snapshots" : null} history={<BuildBars images={imagesOf(r, history, owner)} ticking={r.tick !== null} />} />
+      <HealthConsole checks={checks} history={<BuildBars images={imagesOf(r, history, owner)} ticking={r.tick !== null} />} />
     </Page>
   );
 }

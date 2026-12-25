@@ -3,9 +3,6 @@ import { openDashboard } from "../scripts/drive";
 import { seedEnabledRepo, serveFakeLinear } from "../scripts/fake-linear";
 import { clearSources, setSeededRepo } from "../scripts/fresh-state";
 import { OWNER_EMAIL } from "../scripts/people";
-import { needsPipeline } from "../scripts/run";
-
-needsPipeline("linear-setup");
 
 const REPO = "acme/linear-verify";
 const API_KEY = "lin_api_verify";

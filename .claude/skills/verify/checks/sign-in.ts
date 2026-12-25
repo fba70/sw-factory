@@ -139,7 +139,7 @@ try {
   await inviteOnMembersPage(owner, MEMBER_EMAIL);
   await owner.capture("01-invited", "main");
   const invite = await mailAfter(MEMBER_EMAIL, beforeInvite);
-  expect(invite.subject === "You are invited to Marshal Factory" && invite.body.includes(`${owner.base}/sign-in`), "the invite mail links the sign-in page", { subject: invite.subject });
+  expect(invite.subject === "You are invited to SW FACTORY" && invite.body.includes(`${owner.base}/sign-in`), "the invite mail links the sign-in page", { subject: invite.subject });
   expect(!/\d{6}/.test(invite.subject), "the invite mail carries no code");
   const hubot = await openDashboard("sign-in-hubot", { as: "anonymous" });
   people.push(hubot);

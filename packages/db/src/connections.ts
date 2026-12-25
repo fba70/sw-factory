@@ -36,7 +36,7 @@ const hintOf = (credential: ConnectionCredential) =>
 const secretOf = (opened: z.infer<typeof Sealed>): ConnectionSecret =>
   "api_key" in opened ? { method: "api_key", apiKey: opened.api_key } : "oauth_token" in opened ? { method: "subscription", oauthToken: opened.oauth_token } : { method: "subscription", authFile: opened.auth_file };
 
-/** One row per provider: saving either method replaces whatever the provider had, since Grok prefers a stored login over a key and Codex reads both. */
+/** One row per provider: saving either method replaces whatever the provider had, since an agent that finds both would choose by its own rule. */
 export async function saveConnection(db: Queryable, keys: SealingKeys, provider: ProviderId, credential: ConnectionCredential, actor: ActorId): Promise<ConnectionInfo> {
   const row = { method: credential.method, secret: seal(keys, providerBoundPurpose(provider), sealedJson(credential)), hint: hintOf(credential), updatedAt: new Date(), updatedBy: actor };
   const [saved] = await db

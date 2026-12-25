@@ -1,6 +1,6 @@
 // Adapted from render-examples/software-factory (MIT, © 2026 Render Services, Inc.), app/db/migrations/001_event_log.sql@21ce196
-import type { ActorId, Autonomy, ControlReason, SlackKind, SlackMessageState, BaseSnapshotBuildId, ConnectedSource, ConnectionMethod, CredentialSource, HarnessFrom, HarnessId, JobId, LoginProviderId, LoginState, ProviderId, ChecksAtHead, DecisionRow, EvidenceSummary, ItemKey, LoopRounds, MergeMethod, MergeTrigger, ProvisionHash, Readable, Recipe, RecipeHash, RepoFullName, RetryRow, SandboxGroupId, SeatState, SandboxId, SnapshotId, Source, Stage, TurnId, TurnKind, TurnOutcome, TurnState, WarmKey, WarmSnapshotBuildId, WatchEnd } from "@factory/core";
-import { CONNECTED_SOURCES, HARNESS_FROM, HARNESS_IDS, SANDBOX_USD_PER_HOUR, SEAT_STATES } from "@factory/core";
+import type { ActorId, Autonomy, ControlReason, SlackKind, SlackMessageState, ConnectedSource, ConnectionMethod, CredentialSource, HarnessFrom, HarnessId, JobId, LoginProviderId, LoginState, ProviderId, ChecksAtHead, DecisionRow, EvidenceSummary, ItemKey, LoopRounds, MergeMethod, MergeTrigger, ProvisionHash, Readable, Recipe, RecipeHash, RepoFullName, RetryRow, SeatState, SandboxId, SnapshotId, Source, Stage, TurnId, TurnKind, TurnOutcome, TurnState, WarmKey, WarmSnapshotBuildId, WatchEnd } from "@factory/core";
+import { CONNECTED_SOURCES, HARNESS_FROM, HARNESS_IDS, PROVIDER_IDS, SANDBOX_USD_PER_HOUR, SEAT_STATES } from "@factory/core";
 import { CLOCK_TYPES, HUMAN_TYPES } from "@factory/events";
 import { sql } from "drizzle-orm";
 import type { PrFold } from "./pr-fold";
@@ -15,6 +15,7 @@ export const CLOCK_TYPE_LIST = sql.raw(CLOCK_TYPES.map((type) => `'${type}'`).jo
 
 const SEAT_STATE_LIST = sql.raw(SEAT_STATES.map((state) => `'${state}'`).join(", "));
 const HARNESS_LIST = sql.raw(HARNESS_IDS.map((harness) => `'${harness}'`).join(", "));
+const PROVIDER_LIST = sql.raw(PROVIDER_IDS.map((provider) => `'${provider}'`).join(", "));
 const HARNESS_FROM_LIST = sql.raw(HARNESS_FROM.map((from) => `'${from}'`).join(", "));
 
 /** A transaction id. Text in TypeScript, so no precision is lost past 2^53. */
@@ -427,7 +428,7 @@ export const connections = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
     updatedBy: text("updated_by").$type<ActorId>().notNull(),
   },
-  (t) => [check("connections_provider", sql`${t.provider} in ('claude', 'codex', 'cursor', 'grok')`), check("connections_method", sql`${t.method} in ('api_key', 'subscription')`)],
+  (t) => [check("connections_provider", sql`${t.provider} in (${PROVIDER_LIST})`), check("connections_method", sql`${t.method} in ('api_key', 'subscription')`)],
 );
 
 const CONNECTED_SOURCE_LIST = sql.raw(CONNECTED_SOURCES.map((source) => `'${source}'`).join(", "));
@@ -514,39 +515,12 @@ export const connectionLogins = pgTable(
   (t) => [check("connection_logins_state", sql`${t.state} in ('starting', 'waiting', 'approved', 'failed', 'expired', 'cancelled')`)],
 );
 
-export const BASE_SNAPSHOT_STATUSES = ["building", "ready", "failed", "gone"] as const;
-export const baseSnapshotStatus = pgEnum("base_snapshot_status", BASE_SNAPSHOT_STATUSES);
-
-export const baseSnapshots = pgTable(
-  "base_snapshots",
-  {
-    id: text("id").$type<BaseSnapshotBuildId>().primaryKey(),
-    provisionHash: text("provision_hash").$type<ProvisionHash>().notNull(),
-    status: baseSnapshotStatus("status").notNull().default("building"),
-    sandboxId: text("sandbox_id").$type<SandboxId>(),
-    sandboxGroupId: text("sandbox_group_id").$type<SandboxGroupId>(),
-    snapshotId: text("snapshot_id").$type<SnapshotId>(),
-    error: text("error"),
-    startedAt: timestamp("started_at", { withTimezone: true }).notNull().defaultNow(),
-    finishedAt: timestamp("finished_at", { withTimezone: true }),
-    retiredAt: timestamp("retired_at", { withTimezone: true }),
-    leaseOwner: text("lease_owner"),
-    heartbeatAt: timestamp("heartbeat_at", { withTimezone: true }),
-  },
-  (t) => [
-    check("base_snapshots_finished_iff_settled", sql`(${t.status} = 'building') = (${t.finishedAt} is null)`),
-    check("base_snapshots_ready_has_snapshot", sql`${t.status} not in ('ready', 'gone') or (${t.snapshotId} is not null and ${t.sandboxGroupId} is not null)`),
-    check("base_snapshots_retired_iff_gone", sql`(${t.status} = 'gone') = (${t.retiredAt} is not null)`),
-    check("base_snapshots_failed_has_error", sql`${t.status} <> 'failed' or ${t.error} is not null`),
-    check("base_snapshots_building_has_lease", sql`${t.status} <> 'building' or (${t.leaseOwner} is not null and ${t.heartbeatAt} is not null and ${t.sandboxGroupId} is not null)`),
-    uniqueIndex("base_snapshots_one_building").on(t.provisionHash, t.sandboxGroupId).where(sql`${t.status} = 'building'`),
-    index("base_snapshots_ready").on(t.provisionHash, t.sandboxGroupId, t.finishedAt.desc()).where(sql`${t.status} = 'ready'`),
-  ],
-);
+export const SNAPSHOT_BUILD_STATUSES = ["building", "ready", "failed", "gone"] as const;
+export const snapshotBuildStatus = pgEnum("base_snapshot_status", SNAPSHOT_BUILD_STATUSES);
 
 /**
- * Primary data: one row per warm snapshot build of a repo, the base snapshot plus main's toolchains and caches after the
- * recipe's setup ran without secrets. The lease columns work as in `base_snapshots`; a repo builds one at a time per group.
+ * Primary data: one row per warm snapshot build of a repo, the agent image plus main's toolchains and caches after the
+ * recipe's setup ran without secrets. A building row is leased to one run, which heartbeats it; a repo builds one at a time.
  */
 export const warmSnapshots = pgTable(
   "warm_snapshots",
@@ -563,15 +537,14 @@ export const warmSnapshots = pgTable(
       .references(() => recipes.hash),
     provisionHash: text("provision_hash").$type<ProvisionHash>().notNull(),
     mainSha: text("main_sha").notNull(),
-    status: baseSnapshotStatus("status").notNull().default("building"),
+    status: snapshotBuildStatus("status").notNull().default("building"),
     sandboxId: text("sandbox_id").$type<SandboxId>(),
-    sandboxGroupId: text("sandbox_group_id").$type<SandboxGroupId>().notNull(),
     snapshotId: text("snapshot_id").$type<SnapshotId>(),
     error: text("error"),
     startedAt: timestamp("started_at", { withTimezone: true }).notNull().defaultNow(),
     finishedAt: timestamp("finished_at", { withTimezone: true }),
     retiredAt: timestamp("retired_at", { withTimezone: true }),
-    /** When Render confirmed the retired snapshot deleted; null on a `gone` row means reconcile still owes the delete. */
+    /** When the platform confirmed the retired snapshot deleted; null on a `gone` row means reconcile still owes the delete. */
     deletedAt: timestamp("deleted_at", { withTimezone: true }),
     leaseOwner: text("lease_owner"),
     heartbeatAt: timestamp("heartbeat_at", { withTimezone: true }),
@@ -583,56 +556,14 @@ export const warmSnapshots = pgTable(
     check("warm_snapshots_deleted_only_gone", sql`${t.deletedAt} is null or ${t.status} = 'gone'`),
     check("warm_snapshots_failed_has_error", sql`${t.status} <> 'failed' or ${t.error} is not null`),
     check("warm_snapshots_building_has_lease", sql`${t.status} <> 'building' or (${t.leaseOwner} is not null and ${t.heartbeatAt} is not null)`),
-    uniqueIndex("warm_snapshots_one_building").on(t.repo, t.sandboxGroupId).where(sql`${t.status} = 'building'`),
-    index("warm_snapshots_by_key").on(t.repo, t.warmKey, t.sandboxGroupId, t.startedAt.desc()),
-    index("warm_snapshots_ready").on(t.repo, t.recipeHash, t.provisionHash, t.sandboxGroupId, t.finishedAt.desc()).where(sql`${t.status} = 'ready'`),
+    uniqueIndex("warm_snapshots_one_building").on(t.repo).where(sql`${t.status} = 'building'`),
+    index("warm_snapshots_by_key").on(t.repo, t.warmKey, t.startedAt.desc()),
+    index("warm_snapshots_ready").on(t.repo, t.recipeHash, t.provisionHash, t.finishedAt.desc()).where(sql`${t.status} = 'ready'`),
     index("warm_snapshots_undeleted").on(t.retiredAt).where(sql`${t.status} = 'gone' and ${t.deletedAt} is null`),
   ],
 );
 
-export const LLM_CALL_ENDS = ["complete", "upstream_status", "client_gone", "upstream_error", "timeout"] as const;
-export type LlmCallEnd = (typeof LLM_CALL_ENDS)[number];
-
-export const llmCalls = pgTable(
-  "llm_calls",
-  {
-    id: text("id").primaryKey(),
-    turnId: text("turn_id").$type<TurnId>().notNull(),
-    endpoint: text("endpoint").$type<"messages" | "count_tokens">().notNull(),
-    model: text("model").notNull(),
-    costNanoUsd: bigint("cost_nano_usd", { mode: "number" }).notNull(),
-    usage: jsonb("usage"),
-    end: text("end_reason").$type<LlmCallEnd>(),
-    upstreamStatus: integer("upstream_status"),
-    startedAt: timestamp("started_at", { withTimezone: true }).notNull().defaultNow(),
-    settledAt: timestamp("settled_at", { withTimezone: true }),
-  },
-  (t) => [
-    check("llm_calls_settled_iff_ended", sql`(${t.settledAt} is null) = (${t.end} is null)`),
-    check("llm_calls_cost_nonnegative", sql`${t.costNanoUsd} >= 0`),
-    index("llm_calls_turn").on(t.turnId),
-  ],
-);
-
-/** A turn whose model access is closed: `end_turn` writes it before it sums the ledger, and admission refuses a turn that has one. Not a projection, so `db:rebuild` keeps it. */
-export const llmClosedTurns = pgTable("llm_closed_turns", {
-  turnId: text("turn_id").$type<TurnId>().primaryKey(),
-  closedAt: timestamp("closed_at", { withTimezone: true }).notNull().defaultNow(),
-});
-
 export const authTables = { user: users, session: sessions, account: accounts, verification: verifications };
-
-/** One row per Workflow task run: how many attempts of it have started, since a plain Render task is not told its attempt number. */
-export const taskAttempts = pgTable(
-  "task_attempts",
-  {
-    runId: text("run_id").primaryKey(),
-    attempts: integer("attempts").notNull().default(1),
-    startedAt: timestamp("started_at", { withTimezone: true }).notNull().defaultNow(),
-    lastAt: timestamp("last_at", { withTimezone: true }).notNull().defaultNow(),
-  },
-  (t) => [index("task_attempts_last_at").on(t.lastAt)],
-);
 
 export const heartbeats = pgTable("heartbeats", {
   name: text("name").primaryKey(),

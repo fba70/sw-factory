@@ -1,5 +1,5 @@
 import { describe, expect, test } from "@factory/testing/test";
-import { AttemptNumber, BaseSnapshotBuildId, JobId, jobId, ProvisionHash, RepoFullName, SandboxGroupId, SandboxId, SnapshotId, sourceOf } from "./ids";
+import { AttemptNumber, JobId, jobId, ProvisionHash, RepoFullName, SandboxId, SnapshotId, sourceOf, WarmSnapshotBuildId } from "./ids";
 
 describe("JobId", () => {
   test.each(["linear:FAC-12", "github:acme/web#42", "slack:C123/1700000000.000100", "dashboard:job_01HX", "onboarding:acme/web", "onboarding:acme/web#2"])("accepts %p", (id) => {
@@ -30,7 +30,6 @@ test("AttemptNumber is a positive integer", () => {
 
 describe.each([
   ["SandboxId", SandboxId],
-  ["SandboxGroupId", SandboxGroupId],
   ["SnapshotId", SnapshotId],
 ] as const)("%s is an opaque token", (_, id) => {
   test.each(["sbx-18p4gdc2crku7bikc738990cg", "sbx_AbC123", "snap_9z", "default", "a".repeat(128)])("accepts %p", (token) => {
@@ -42,9 +41,9 @@ describe.each([
   });
 });
 
-test("ProvisionHash is a lowercase sha256 and BaseSnapshotBuildId is base_<uuid>", () => {
+test("ProvisionHash is a lowercase sha256 and WarmSnapshotBuildId is warm_<uuid>", () => {
   expect(ProvisionHash.safeParse("a".repeat(64)).success).toBe(true);
   for (const bad of ["a".repeat(63), "A".repeat(64), "g".repeat(64)]) expect(ProvisionHash.safeParse(bad).success, bad).toBe(false);
-  expect(BaseSnapshotBuildId.safeParse("base_0b9f6c1e-3d2a-4c8e-9f00-1a2b3c4d5e6f").success).toBe(true);
-  expect(BaseSnapshotBuildId.safeParse("0b9f6c1e-3d2a-4c8e-9f00-1a2b3c4d5e6f").success).toBe(false);
+  expect(WarmSnapshotBuildId.safeParse("warm_0b9f6c1e-3d2a-4c8e-9f00-1a2b3c4d5e6f").success).toBe(true);
+  expect(WarmSnapshotBuildId.safeParse("0b9f6c1e-3d2a-4c8e-9f00-1a2b3c4d5e6f").success).toBe(false);
 });

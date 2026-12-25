@@ -1,6 +1,6 @@
 # Linear connection
 
-The owner connects Linear on `/setup/linear`: a personal API key, a default repository, and optionally the OAuth client that lets members link their Linear account. Saving starts the `connectLinear` workflow task, which checks the key, points one webhook at `/api/linear/webhook`, makes the `factory`, `factory-failed` and `Repository` labels, and marks the connection connected or failed. The page shows the state, the reason for a failure, the workspace and webhook URL, and the recent deliveries. Setup lists Connect Linear as an optional step that never counts toward the steps left.
+The owner connects Linear on `/setup/linear`: a personal API key, a default repository, and optionally the OAuth client that lets members link their Linear account. Saving starts the `connectLinear` task, which checks the key, points one webhook at `/api/linear/webhook`, makes the `factory`, `factory-failed` and `Repository` labels, and marks the connection connected or failed. The page shows the state, the reason for a failure, the workspace and webhook URL, and the recent deliveries. Setup lists Connect Linear as an optional step that never counts toward the steps left.
 
 ## Sub-features
 
@@ -9,8 +9,8 @@ The owner connects Linear on `/setup/linear`: a personal API key, a default repo
 - `linear-connect-refused` ends in `Failed` with `Linear refused the API key` when the fake rejects the key. Local.
 - `linear-connect` ends in `Connected`, names the workspace and the webhook URL, creates one webhook and the three labels in the fake, stores the default repo and keeps the key sealed. Local.
 - `linear-check-again` shows `Check again` while the connection is checking or failed, and an outage that outlasts the task's retries ends in `Failed` with "Linear could not be reached"; it restarts `connectLinear` for the saved key, which ends in `Connected` once the fake accepts it. Local.
-- `linear-webhook` accepts a delivery signed with the stored secret (200, verdict `filing <issue uuid>` in Recent deliveries) and refuses one signed with another secret (401). Local. The `ingestSource` run it starts is not registered on the local workflow server; `apps/workflows/src/sources/poll-linear.test.ts` and `packages/sources/src/linear/link.test.ts` cover what it does.
-- Filing, stopping, answering and the notes on the issue need a Linear workspace. Covered by the tests above and `apps/workflows/src/job/linear-notes.test.ts`, and by the owner's manual check on a real workspace.
+- `linear-webhook` accepts a delivery signed with the stored secret (200, verdict `filing <issue uuid>` in Recent deliveries) and refuses one signed with another secret (401). Local. The local factory has no `ingestSource` task, so the run it starts fails; `packages/pipeline/src/sources/poll-linear.test.ts` and `packages/sources/src/linear/link.test.ts` cover what it does.
+- Filing, stopping, answering and the notes on the issue need a Linear workspace. Covered by the tests above and `packages/pipeline/src/job/linear-notes.test.ts`, and by the owner's manual check on a real workspace.
 
 ## How to get to it (user POV)
 
@@ -19,12 +19,10 @@ The owner connects Linear on `/setup/linear`: a personal API key, a default repo
 
 ## Driving it with Playwright
 
-This recipe needs the pipeline, so it waits for step 4 of the move to Vercel ([SKILL.md](../SKILL.md)).
-
 Preconditions:
 
 - Baseline from the README. `node --import tsx .claude/skills/verify/checks/linear-setup.ts` runs every local sub-feature.
-- `serveFakeLinear(apiKey)` from `scripts/fake-linear.ts` serves `FakeLinear` on the run's `FACTORY_LOCAL_LINEAR_API_URL`, which the local workflow server's `connectLinear` calls. Its `deliver(payload)` posts a delivery signed with the webhook secret `connectLinear` gave it.
+- `serveFakeLinear(apiKey)` from `scripts/fake-linear.ts` serves `FakeLinear` on the run's `FACTORY_LOCAL_LINEAR_API_URL`, which the run's `connectLinear` calls. Its `deliver(payload)` posts a delivery signed with the webhook secret `connectLinear` gave it.
 
 Steps:
 

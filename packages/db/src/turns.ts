@@ -43,7 +43,7 @@ import type { Db, Queryable } from "./pool";
 import { EVENT_COLUMNS, readStream } from "./read";
 import { events, jobs, turns } from "./schema";
 import { sessionShareUsd } from "./spend";
-import { closeLlmAccess } from "./llm";
+import { pricedTurnUsd } from "./llm";
 import { moveStage } from "./stage";
 import { insertEvents, type NewEvent, VersionConflict } from "./store";
 import { attemptStream, turnStream } from "./streams";
@@ -54,7 +54,7 @@ export type SetupResult = { ok: true } | { ok: false; exitCode: number | null; s
 
 export type TurnFact =
   | { kind: "sandbox_reserved"; name: string; recipeHash: RecipeHash | null }
-  | { kind: "sandbox_attached"; name: string; sandboxId: SandboxId; snapshotId: SnapshotId; credential: CredentialSource }
+  | { kind: "sandbox_attached"; name: string; sandboxId: SandboxId; snapshotId: SnapshotId | null; credential: CredentialSource }
   | { kind: "workspace_prepared"; path: string; baseSha: string; mode: "scratch" | "clone" }
   | { kind: "workspace_set_up"; result: SetupResult }
   | { kind: "base_refreshed"; baseSha: string }
@@ -258,30 +258,30 @@ export async function recordTurnFact(db: Db, p: TurnProgress, fact: TurnFact): P
   }
 }
 
-export async function turnCostUsd(db: Db, p: TurnProgress, settleMs: number): Promise<number | null> {
+/** What the harness reported, or the turn's tokens at list price when it reported no cost. */
+export async function turnCostUsd(db: Db, p: TurnProgress): Promise<number | null> {
   if (p.turn.life.phase === "pending") return null;
   const credential = p.turn.credential ?? legacyTurnCredential(p.job.harness);
   if (credential === "subscription") return null;
-  if (credential === "proxy") return closeLlmAccess(db, p.turn.id, { settleMs });
   const [row] = await db.select({ usd: sql<number | null>`${sessionShareUsd("turns")}` }).from(turns).where(eq(turns.id, p.turn.id));
-  return row?.usd ?? null;
+  return row?.usd ?? (await pricedTurnUsd(db, p.turn.id));
 }
 
-async function recordEnd(db: Db, p: TurnProgress, outcome: TurnOutcome, settleMs: number): Promise<void> {
-  await recordTurnFact(db, p, { kind: "turn_ended", outcome, lastSeq: p.turn.ingestedSeq, costUsd: await turnCostUsd(db, p, settleMs) });
+async function recordEnd(db: Db, p: TurnProgress, outcome: TurnOutcome): Promise<void> {
+  await recordTurnFact(db, p, { kind: "turn_ended", outcome, lastSeq: p.turn.ingestedSeq, costUsd: await turnCostUsd(db, p) });
 }
 
-export async function endTurnUnlessDecided(db: Db, turn: TurnId, outcome: TurnOutcome, { settleMs }: { settleMs: number }): Promise<void> {
+export async function endTurnUnlessDecided(db: Db, turn: TurnId, outcome: TurnOutcome): Promise<void> {
   const fresh = await loadTurnProgress(db, turn);
   if (fresh.turn.life.phase === "ended" || fresh.turn.finished) return;
-  await recordEnd(db, fresh, outcome, settleMs);
+  await recordEnd(db, fresh, outcome);
 }
 
 /** No run is left to end the turn, so a turn whose driver already finished ends with what the driver reported. */
-export async function endLostTurn(db: Db, turn: TurnId, { settleMs, otherwise = "failed_lost" }: { settleMs: number; otherwise?: TurnOutcome }): Promise<void> {
+export async function endLostTurn(db: Db, turn: TurnId, { otherwise = "failed_lost" }: { otherwise?: TurnOutcome } = {}): Promise<void> {
   const fresh = await loadTurnProgress(db, turn);
   if (fresh.turn.life.phase === "ended") return;
-  await recordEnd(db, fresh, fresh.turn.finished ? outcomeOf(fresh.turn.finished) : otherwise, settleMs);
+  await recordEnd(db, fresh, fresh.turn.finished ? outcomeOf(fresh.turn.finished) : otherwise);
 }
 
 /** "started": runTurn recorded turn.started first, so the turn is no longer pending and the caller decides again. */

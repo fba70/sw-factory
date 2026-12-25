@@ -1,4 +1,4 @@
-import { AttemptNumber, awakeSeconds, boardCard, CommandId, SandboxId, SnapshotId, INBOX_FAILED_MAX_AGE_MS, inboxOf, QuestionId, RepoFullName, TurnId } from "@factory/core";
+import { AttemptNumber, awakeSeconds, boardCard, CommandId, SANDBOX_BILLING, SandboxId, SnapshotId, INBOX_FAILED_MAX_AGE_MS, inboxOf, QuestionId, RepoFullName, TurnId } from "@factory/core";
 import { commandEnded, commandRequested, type ParsedLine, prDispatched, prFailed, turnRequested } from "@factory/events";
 import { describeDb, freshDatabase, type TestDatabase, NO_LIMIT, started } from "@factory/testing";
 import { afterAll, beforeAll, expect, test } from "@factory/testing/test";
@@ -55,8 +55,8 @@ describeDb("the board read", () => {
   test("listBoard shows the tokens of a turn with no price, counts a silent one as not metered, and estimates the sandbox's awake time from its facts", async () => {
     const run = async (job: Awaited<ReturnType<typeof claim>>, lines: readonly ParsedLine[]) => {
       const facts: TurnFact[] = [
-        { kind: "sandbox_attached", name: `fx-${job.turn.slice(-6)}`, sandboxId: SandboxId.parse("sbx-board1"), snapshotId: SnapshotId.parse("snp-board1"), credential: "proxy" },
-        { kind: "turn_started", runId: "trn-board", sandboxId: SandboxId.parse("sbx-board1"), deadline: new Date(Date.now() + 3_600_000), credential: "proxy" },
+        { kind: "sandbox_attached", name: `fx-${job.turn.slice(-6)}`, sandboxId: SandboxId.parse("sbx-board1"), snapshotId: SnapshotId.parse("snp-board1"), credential: "gateway" },
+        { kind: "turn_started", runId: "trn-board", sandboxId: SandboxId.parse("sbx-board1"), deadline: new Date(Date.now() + 3_600_000), credential: "gateway" },
       ];
       for (const fact of facts) await recordTurnFact(pg.db, await loadTurnProgress(pg.db, job.turn), fact);
       await pg.db.transaction((tx) => appendTurnLines(tx, { job: job.job, turn: job.turn }, lines));
@@ -75,8 +75,8 @@ describeDb("the board read", () => {
     expect(spendOf(silent.job).model).toEqual({ usd: null, tokens: null, unpricedTokens: null, unmeteredTurns: 1 });
     const awake = spendOf(tokened.job).awake;
     const seconds = awakeSeconds(awake, Date.now() + 3_600_000);
-    expect(seconds, "attach to turn end, plus the 15 minute idle tail").toBeGreaterThanOrEqual(900);
-    expect(seconds).toBeLessThan(960);
+    expect(seconds, "attach to turn end, plus the idle tail").toBeGreaterThanOrEqual(SANDBOX_BILLING.idleTailMs / 1000);
+    expect(seconds).toBeLessThan(SANDBOX_BILLING.idleTailMs / 1000 + 60);
     expect(awakeSeconds(awake, Date.now()), "the tail stops at now").toBeLessThan(60);
     expect((await listBoard(pg.db, undefined, new Date(Date.now() + 5_000))).find((row) => row.id === tokened.job)!.spend, "a later read with no new fact carries the same spend").toEqual(spendOf(tokened.job));
   });
@@ -224,9 +224,9 @@ describeDb("the board's projected facts", () => {
     const record = async (fact: TurnFact) => recordTurnFact(pg.db, await loadTurnProgress(pg.db, a.turn), fact);
     const facts: TurnFact[] = [
       { kind: "sandbox_reserved", name: "fx-facts", recipeHash: null },
-      { kind: "sandbox_attached", name: "fx-facts", sandboxId, snapshotId: SnapshotId.parse("snp-facts1"), credential: "proxy" },
+      { kind: "sandbox_attached", name: "fx-facts", sandboxId, snapshotId: SnapshotId.parse("snp-facts1"), credential: "gateway" },
       { kind: "workspace_prepared", path: "/workspace/facts", baseSha: "a".repeat(40), mode: "scratch" },
-      { kind: "turn_started", runId: "trn-facts", sandboxId, deadline: new Date(Date.now() + 3_600_000), credential: "proxy" },
+      { kind: "turn_started", runId: "trn-facts", sandboxId, deadline: new Date(Date.now() + 3_600_000), credential: "gateway" },
     ];
     for (const fact of facts) expect(await record(fact)).toBe("recorded");
     const stream = attemptStream(a.job, AttemptNumber.parse(1));
@@ -256,9 +256,9 @@ describeDb("the board's projected facts", () => {
     const record = async (fact: TurnFact) => recordTurnFact(pg.db, await loadTurnProgress(pg.db, a.turn), fact);
     for (const fact of [
       { kind: "sandbox_reserved", name: "fx-heal", recipeHash: null },
-      { kind: "sandbox_attached", name: "fx-heal", sandboxId, snapshotId: SnapshotId.parse("snp-heal1"), credential: "proxy" },
+      { kind: "sandbox_attached", name: "fx-heal", sandboxId, snapshotId: SnapshotId.parse("snp-heal1"), credential: "gateway" },
       { kind: "workspace_prepared", path: "/workspace/heal", baseSha: "b".repeat(40), mode: "scratch" },
-      { kind: "turn_started", runId: "trn-heal", sandboxId, deadline: new Date(Date.now() + 3_600_000), credential: "proxy" },
+      { kind: "turn_started", runId: "trn-heal", sandboxId, deadline: new Date(Date.now() + 3_600_000), credential: "gateway" },
     ] satisfies TurnFact[])
       expect(await record(fact)).toBe("recorded");
     const before = (await loadBoardRow(pg.db, a.job))!;

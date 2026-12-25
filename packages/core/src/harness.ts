@@ -1,14 +1,14 @@
-export const HARNESS_IDS = ["claude", "codex", "cursor", "grok"] as const;
+export const HARNESS_IDS = ["claude", "codex"] as const;
 export type HarnessId = (typeof HARNESS_IDS)[number];
 export type ConnectionMethod = "api_key" | "subscription";
 
-export const CREDENTIAL_SOURCES = ["subscription", "api_key", "proxy"] as const satisfies readonly (ConnectionMethod | "proxy")[];
+export const CREDENTIAL_SOURCES = ["subscription", "api_key", "gateway"] as const satisfies readonly (ConnectionMethod | "gateway")[];
 export type CredentialSource = (typeof CREDENTIAL_SOURCES)[number];
 
-export const PROVIDER_IDS = ["claude", "codex", "cursor", "grok"] as const satisfies readonly HarnessId[];
+export const PROVIDER_IDS = ["claude", "codex"] as const satisfies readonly HarnessId[];
 export type ProviderId = (typeof PROVIDER_IDS)[number];
 
-export const LOGIN_PROVIDER_IDS = ["codex", "cursor", "grok"] as const satisfies readonly ProviderId[];
+export const LOGIN_PROVIDER_IDS = ["codex"] as const satisfies readonly ProviderId[];
 export type LoginProviderId = (typeof LOGIN_PROVIDER_IDS)[number];
 
 export type HarnessSpec = {
@@ -16,11 +16,14 @@ export type HarnessSpec = {
   label: string;
   methods: readonly ConnectionMethod[];
   signIn: "device" | "setup_token" | null;
-  serverKey: boolean;
+  /** How a turn with no saved connection reaches its models through Vercel AI Gateway; null when it cannot. */
+  gateway: { baseUrl: string; modelPrefix: string } | null;
   models: readonly { id: string; label: string }[];
   egress: Record<CredentialSource, readonly string[]>;
   loginEgress: readonly string[];
 };
+
+export const GATEWAY_HOST = "ai-gateway.vercel.sh";
 
 const model = (id: string, label: string) => ({ id, label });
 
@@ -30,15 +33,15 @@ export const HARNESSES: Record<HarnessId, HarnessSpec> = {
     label: "Claude Code",
     methods: ["api_key", "subscription"],
     signIn: "setup_token",
-    serverKey: true,
+    gateway: { baseUrl: `https://${GATEWAY_HOST}/claude-code`, modelPrefix: "" },
     models: [model("claude-fable-5-2", "Fable 5.2"), model("claude-opus-5-5", "Opus 5.5"), model("claude-sonnet-5-5", "Sonnet 5.5"), model("claude-haiku-5-5", "Haiku 5.5")],
-    egress: { proxy: [], api_key: ["api.anthropic.com"], subscription: ["api.anthropic.com"] },
+    egress: { gateway: [GATEWAY_HOST], api_key: ["api.anthropic.com"], subscription: ["api.anthropic.com"] },
     loginEgress: [],
   },
   codex: {
     id: "codex",
     signIn: "device",
-    serverKey: false,
+    gateway: { baseUrl: `https://${GATEWAY_HOST}/codex/v1`, modelPrefix: "openai/" },
     label: "Codex",
     methods: ["api_key", "subscription"],
     models: [
@@ -54,52 +57,39 @@ export const HARNESSES: Record<HarnessId, HarnessSpec> = {
       model("gpt-5.6-luna", "GPT-5.6 Luna"),
       model("gpt-5.5", "GPT-5.5"),
     ],
-    egress: { proxy: [], api_key: ["api.openai.com", "chatgpt.com"], subscription: ["chatgpt.com", "auth.openai.com"] },
+    egress: { gateway: [GATEWAY_HOST], api_key: ["api.openai.com", "chatgpt.com"], subscription: ["chatgpt.com", "auth.openai.com"] },
     loginEgress: ["auth.openai.com"],
-  },
-  cursor: {
-    id: "cursor",
-    signIn: "device",
-    serverKey: false,
-    label: "Cursor",
-    methods: ["api_key", "subscription"],
-    models: [],
-    egress: { proxy: [], api_key: ["api2.cursor.sh"], subscription: ["api2.cursor.sh"] },
-    loginEgress: ["api2.cursor.sh"],
-  },
-  grok: {
-    id: "grok",
-    signIn: "device",
-    serverKey: false,
-    label: "Grok Build",
-    methods: ["api_key", "subscription"],
-    models: [model("grok-4.6", "Grok 4.6"), model("grok-4.5", "Grok 4.5")],
-    egress: { proxy: [], api_key: ["api.x.ai"], subscription: ["cli-chat-proxy.grok.com", "auth.x.ai"] },
-    loginEgress: ["auth.x.ai"],
   },
 };
 
 export const isProviderId = (value: unknown): value is ProviderId => PROVIDER_IDS.some((id) => id === value);
 export const isLoginProviderId = (value: unknown): value is LoginProviderId => LOGIN_PROVIDER_IDS.some((id) => id === value);
 
-export function turnCredentialSource(harness: HarnessId, stored: ConnectionMethod | null, sandbox: CredentialSource | null): CredentialSource | null {
+/** The gateway's key, from the environment of the pipeline or the dashboard. A sandbox never holds it. */
+export const gatewayKeyOf = (env: Readonly<Record<string, string | undefined>>): string | null => env.AI_GATEWAY_API_KEY?.trim() || null;
+
+/** The name the gateway knows a harness's model by. */
+export const gatewayModel = (harness: HarnessId, model: string): string => `${HARNESSES[harness].gateway?.modelPrefix ?? ""}${model}`;
+
+/** `gatewayReady`: the deployment has a gateway key. Null means the harness is not connected. */
+export function turnCredentialSource(harness: HarnessId, stored: ConnectionMethod | null, sandbox: CredentialSource | null, gatewayReady: boolean): CredentialSource | null {
   const spec = HARNESSES[harness];
   const reachable = (source: CredentialSource) => sandbox === null || spec.egress[source].every((host) => spec.egress[sandbox].includes(host));
-  const candidates: (CredentialSource | null)[] = [stored, spec.serverKey ? "proxy" : null];
+  const candidates: (CredentialSource | null)[] = [stored, spec.gateway && gatewayReady ? "gateway" : null];
   return candidates.find((source): source is CredentialSource => source !== null && reachable(source)) ?? stored;
 }
 
 export function sandboxCredential(harness: HarnessId, wanted: CredentialSource, hosts: readonly string[] | "all"): CredentialSource {
   if (hosts === "all") return wanted;
   const spec = HARNESSES[harness];
-  const usable = (source: CredentialSource) => source !== "proxy" || spec.serverKey;
+  const usable = (source: CredentialSource) => source !== "gateway" || spec.gateway !== null;
   const reaches = (source: CredentialSource) => usable(source) && spec.egress[source].every((host) => hosts.includes(host));
   return [wanted, ...CREDENTIAL_SOURCES].find(reaches) ?? wanted;
 }
 
-export const legacySandboxCredential = (harness: HarnessId): CredentialSource | null => (harness === "claude" ? "proxy" : null);
+export const legacySandboxCredential = (harness: HarnessId): CredentialSource | null => (harness === "claude" ? "gateway" : null);
 
-export const legacyTurnCredential = (harness: HarnessId): CredentialSource => (harness === "claude" ? "proxy" : "api_key");
+export const legacyTurnCredential = (harness: HarnessId): CredentialSource => (harness === "claude" ? "gateway" : "api_key");
 
 export interface JobHarness {
   harness: HarnessId;
@@ -154,7 +144,7 @@ export const API_KEY_LIMITS = { min: 8, max: 512 } as const;
 export type ApiKeyCheck = { kind: "ok"; key: string } | { kind: "refused"; reason: string };
 
 const ANTHROPIC_KEY_START = "sk-ant-api";
-const KEY_PREFIX: Record<ProviderId, string | null> = { claude: ANTHROPIC_KEY_START, codex: "sk-", cursor: null, grok: "xai-" };
+const KEY_PREFIX: Record<ProviderId, string | null> = { claude: ANTHROPIC_KEY_START, codex: "sk-" };
 
 export const SETUP_TOKEN_PATTERN = /^sk-ant-oat\d{2}-[A-Za-z0-9_-]{20,}$/;
 const SETUP_TOKEN_START = "sk-ant-oat";

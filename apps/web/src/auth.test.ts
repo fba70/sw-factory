@@ -18,7 +18,7 @@ describe("authConfig", () => {
 
   test("needs the mail settings in production only", () => {
     expect(authConfig(ENV).baseURL).toBe(BASE);
-    expect(() => authConfig({ ...ENV, NODE_ENV: "production" })).toThrow("set NYLAS_API_KEY, EMAIL_FROM.");
+    expect(() => authConfig({ ...ENV, NODE_ENV: "production" })).toThrow("set NYLAS_API_KEY, NYLAS_GRANT_ID or EMAIL_FROM.");
     expect(authConfig({ ...ENV, NODE_ENV: "production", NYLAS_API_KEY: "key", EMAIL_FROM: "codes@example.com" }).baseURL).toBe(BASE);
   });
 

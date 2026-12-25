@@ -1,10 +1,9 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { rebuildCheck, rows, table } from "../scripts/db";
-import { type Dashboard, openDashboard } from "../scripts/drive";
+import { type Dashboard, openDashboard, openInboxItem } from "../scripts/drive";
 import { freshSeat } from "../scripts/fresh-state";
 import { inviteOnMembersPage, mailAfter, mailsTo, MEMBER_EMAIL, OWNER_EMAIL, removeOnMembersPage, seatRow, signInAs } from "../scripts/people";
-import { pipelineRuns } from "../scripts/run";
 
 const TURN_BUDGET_MS = 600_000;
 const task = `verify members ${new Date().toISOString()}`;
@@ -35,7 +34,7 @@ async function driveAJob({ page, capture }: Dashboard): Promise<string> {
   const inbox = page.getByRole("region", { name: "Inbox items" });
   const question = inbox.getByRole("article", { name: task }).getByRole("region", { name: "Question" });
   await page.goto("/inbox");
-  await inbox.getByRole("listitem").filter({ hasText: task }).getByRole("button", { name: "Details for" }).click({ timeout: TURN_BUDGET_MS });
+  await openInboxItem(page, task, TURN_BUDGET_MS);
   await question.waitFor();
   await capture("04-hubot-inbox", "main");
   await question.getByRole("textbox", { name: "Your answer" }).fill("Continue as before.");
@@ -80,7 +79,7 @@ try {
   expect((await sidebar.getByRole("button", { name: `Account menu for ${MEMBER_EMAIL}` }).count()) === 1, "the sidebar names hubot");
   await member.capture("03-hubot-home");
 
-  const job = pipelineRuns() ? await driveAJob(member) : undefined;
+  const job = await driveAJob(member);
 
   for (const path of OWNER_ONLY) {
     const response = await page.goto(path);

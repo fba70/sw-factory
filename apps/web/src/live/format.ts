@@ -53,7 +53,7 @@ export function meteringText(metering: TurnMetering): SpendText {
     case "cost":
       return { text: formatUsd(metering.usd), title: priceTitle(metering.usd, metering.tokens) };
     case "tokens":
-      return { text: tokensText(metering.tokens), title: `${tokensTitle(metering.tokens)}. Unpriced: the harness reports no price.` };
+      return { text: tokensText(metering.tokens), title: `${tokensTitle(metering.tokens)}. Unpriced: no price for these tokens.` };
     case "not_metered":
       return { text: NOT_METERED, title: "The harness reported no cost and no tokens for this turn." };
   }
@@ -69,13 +69,13 @@ export function modelSpendText(spend: ModelSpend, empty = "No cost yet"): SpendT
   const notes = [
     spend.usd !== null && spend.usd > 0 && spend.usd < 0.01 ? preciseUsd(spend.usd) : null,
     spend.tokens && tokensTitle(spend.tokens),
-    spend.unpricedTokens && (spend.usd === null ? "Unpriced: the harness reports no price" : `${formatTokens(totalTokens(spend.unpricedTokens))} of them came from ${UNPRICED} turns`),
+    spend.unpricedTokens && (spend.usd === null ? "Unpriced: no price for these tokens" : `${formatTokens(totalTokens(spend.unpricedTokens))} of them came from ${UNPRICED} turns`),
     unmetered && `${unmetered}: the harness reported no cost and no tokens`,
   ];
   return { text: parts.join(" + "), title: notes.filter((n) => n !== null).join(". ") || null };
 }
 
-export const CREDENTIAL_TEXT: Record<CredentialSource, string> = { subscription: "Subscription", api_key: "API key", proxy: "Server key" };
+export const CREDENTIAL_TEXT: Record<CredentialSource, string> = { subscription: "Subscription", api_key: "API key", gateway: "AI Gateway" };
 
 export const computePrice = (seconds: number, usdPerHour: number): string => estimateUsd(computeUsd(seconds, usdPerHour));
 
@@ -112,7 +112,7 @@ export const OUTCOME_TEXT: Record<TurnOutcome, string> = {
   stopped_deadline: "stopped at the deadline",
   failed_no_github_app: "no GitHub App is set up",
   failed_github_not_installed: "GitHub App not installed",
-  failed_not_connected: "the harness is not connected; connect it on the Connect page",
+  failed_not_connected: "the harness is not connected; the owner can connect it on the Harnesses page or set AI_GATEWAY_API_KEY in the deployment",
   failed_setup: "the repository's setup failed",
   interrupted: "interrupted",
 };

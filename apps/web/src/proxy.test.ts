@@ -61,10 +61,10 @@ test("the page policy runs only nonced scripts, cannot be framed, and posts form
   expect(contentSecurityPolicy("abc123", true)).toContain("'unsafe-eval'");
 });
 
-test("the gate runs on every path but the model proxy, which authenticates by turn token", () => {
+test("the gate runs on every path but those that sign their calls in their own way: the timer, the operator and the Workflow SDK", () => {
   const gated = (path: string) => config.matcher.some((pattern) => new RegExp(`^${pattern}$`).test(path));
-  expect(["/", "/jobs", "/api/jobs/x/stream", "/api/llmx", "/api/llm"].filter(gated)).toEqual(["/", "/jobs", "/api/jobs/x/stream", "/api/llmx", "/api/llm"]);
-  expect(["/api/llm/v1/messages", "/api/llm/api/hello"].filter(gated)).toEqual([]);
+  expect(["/", "/jobs", "/api/jobs/x/stream", "/api/cronx", "/api/opsx/tasks", "/xwell-known/workflow/v1/flow", "/.well-known/workflow/v1/webhook/some-key", "/.well-known/workflow/v1/manifest.json"].filter((path) => !gated(path))).toEqual([]);
+  expect(["/api/cron/tick", "/api/ops/tasks", "/.well-known/workflow/v1/flow"].filter(gated)).toEqual([]);
 });
 
 test("a screenshot opened as its own page gets a policy that loads and runs nothing; every other path keeps the page policy", () => {

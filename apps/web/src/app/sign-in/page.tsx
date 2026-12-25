@@ -11,7 +11,7 @@ export default async function SignIn({ searchParams }: { searchParams: Promise<{
   const next = returnPath((await searchParams).next);
   return (
     <StandalonePage>
-      <StandaloneHeading title="Sign in to Marshal Factory">Coding agents run each of your team&apos;s jobs in a cloud sandbox and hand back a PR.</StandaloneHeading>
+      <StandaloneHeading title="Sign in to SW FACTORY">Coding agents run each of your team&apos;s jobs in a cloud sandbox and hand back a PR.</StandaloneHeading>
       <SignInForm next={next} />
       <p className="text-faint-foreground text-xs">Only the owner and invited members can sign in.</p>
     </StandalonePage>

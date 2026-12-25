@@ -37,7 +37,7 @@ let member: Dashboard | undefined;
 try {
   const { page } = owner;
   const before = await settingsRow();
-  expect(before === "claude|-|3|0.158", "the check starts from the row up.ts's db:migrate seeds: 3 running jobs and the default rate", { before });
+  expect(before === "claude|-|3|0.3408", "the check starts from the row up.ts's db:migrate seeds: 3 running jobs and the default rate", { before });
   const factsBefore = await settingsFacts();
 
   await page.goto("/");
@@ -53,7 +53,7 @@ try {
   const cap = await page.getByRole("spinbutton", { name: "Max running jobs" }).inputValue();
   expect(cap === "2", "after the save the form still shows the saved cap", { cap });
   await owner.capture("02-settings-saved", "main");
-  expect((await settingsRow()) === "claude|claude-sonnet-5-5|2|0.158", "the row holds the new model and cap", { row: await settingsRow() });
+  expect((await settingsRow()) === "claude|claude-sonnet-5-5|2|0.3408", "the row holds the new model and cap", { row: await settingsRow() });
   const fact = await rows("select payload->'changes' from events where stream = 'settings:workspace' order by seq desc limit 1");
   expect((await settingsFacts()) === factsBefore + 1, "the save appended one settings.changed");
   expect(
@@ -69,14 +69,14 @@ try {
   const refused = await save(owner, { maxRunning: "0", noBrowserLimits: true });
   expect(refused === "At least one job must be able to run.", "a cap of 0 is refused by the server with a reason", { refused });
   await owner.capture("03-settings-refused", "main");
-  expect((await settingsRow()) === "claude|claude-sonnet-5-5|2|0.158", "the refused save left the row as it was");
+  expect((await settingsRow()) === "claude|claude-sonnet-5-5|2|0.3408", "the refused save left the row as it was");
 
   const rated = await save(owner, { rate: "0.316" });
   expect(rated === "Saved.", "saving a new compute rate says Saved.", { rated });
   await owner.capture("03b-settings-rate-saved", "main");
   expect((await settingsRow()) === "claude|claude-sonnet-5-5|2|0.316", "the row holds the new rate", { row: await settingsRow() });
   const rateFact = await rows("select payload->'changes' from events where stream = 'settings:workspace' order by seq desc limit 1");
-  expect(isDeepStrictEqual(JSON.parse(rateFact), { compute_usd_per_hour: { from: 0.158, to: 0.316 } }), "settings.changed names only the rate", { rateFact });
+  expect(isDeepStrictEqual(JSON.parse(rateFact), { compute_usd_per_hour: { from: 0.3408, to: 0.316 } }), "settings.changed names only the rate", { rateFact });
   await page.goto("/spend");
   const estimate = await page.locator('[title*="while a sandbox is awake"]').first().getAttribute("title");
   expect(estimate?.includes("$0.316/h") === true, "/spend prices compute at the saved rate", { estimate });
@@ -94,7 +94,7 @@ try {
   const line = (await activity.innerText()).split("\n");
   expect(line.some((row) => row.startsWith(`${OWNER_EMAIL} changed the settings`)), "activity shows the owner changed the settings");
   expect(line.some((row) => row.includes("Default model: Harness default → Sonnet 5.5; Max running jobs: 3 → 2")), "the activity row says what changed");
-  expect(line.some((row) => row.includes("Compute rate: $0.158/h → $0.316/h")), "the rate change has its own activity row");
+  expect(line.some((row) => row.includes("Compute rate: $0.341/h → $0.316/h")), "the rate change has its own activity row");
   await owner.capture("05-activity", "main");
 
   await joinHubot(owner);
@@ -112,8 +112,8 @@ try {
   const saveButton = page.getByRole("form", { name: "Settings" }).getByRole("button", { name: "Save" });
   const background = String(await saveButton.evaluate("(button) => getComputedStyle(button).backgroundColor"));
   expect(background !== "rgb(0, 87, 255)", "with nothing changed, Save is not the solid blue primary", { background });
-  await save(owner, { model: "", maxRunning: "3", rate: "0,158" });
-  expect((await settingsRow()) === "claude|-|3|0.158", "a rate typed with a decimal comma saves as the same price, and the check puts the defaults back", { row: await settingsRow() });
+  await save(owner, { model: "", maxRunning: "3", rate: "0,3408" });
+  expect((await settingsRow()) === "claude|-|3|0.3408", "a rate typed with a decimal comma saves as the same price, and the check puts the defaults back", { row: await settingsRow() });
 
   await removeOnMembersPage(owner, MEMBER_EMAIL, "Remove");
 

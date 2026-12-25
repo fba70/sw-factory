@@ -1,6 +1,9 @@
 import type { Metadata } from "next";
 
-export const APP_TITLE = "Marshal Factory";
+export const APP_TITLE = "SW FACTORY";
+
+/** The name where only two letters fit, such as the collapsed sidebar. */
+export const APP_INITIALS = "SW";
 
 const SEPARATOR = " · ";
 

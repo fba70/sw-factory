@@ -5,9 +5,6 @@ import type { Locator, Page } from "playwright";
 import { rows } from "../scripts/db";
 import { openDashboard, reposPath } from "../scripts/drive";
 import { serveFakeGitHub } from "../scripts/fake-github";
-import { needsPipeline } from "../scripts/run";
-
-needsPipeline("onboarding");
 
 const repo = RepoFullName.parse(`acme/onboard-${randomUUID().slice(0, 6)}`);
 const job = onboardingJobId(repo, 1);

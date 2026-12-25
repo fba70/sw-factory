@@ -1,7 +1,7 @@
 "use client";
 
 import type { SnapshotBuildStatus } from "@factory/core";
-import { AlertTriangleIcon, CheckCircle2Icon, XCircleIcon } from "lucide-react";
+import { AlertTriangleIcon, CheckCircle2Icon, CircleDashedIcon, XCircleIcon } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { type KeyboardEvent, type PointerEvent, useRef, useState } from "react";
 import { KEYS, pressedKey } from "@/components/palette/shortcuts";
@@ -18,7 +18,7 @@ export interface BarBuild {
   error: string | null;
 }
 
-export type ImageState = "ready" | "building" | "waiting" | "stale" | "retired" | "failed";
+export type ImageState = "ready" | "building" | "stale" | "retired" | "failed";
 
 export interface BarImage {
   id: string;
@@ -48,7 +48,6 @@ const markOf = (status: SnapshotBuildStatus): Mark => (status === "gone" ? "read
 const STATE: Record<ImageState, { label: string; text: string }> = {
   ready: { label: "Ready", text: BUILD_TONE.ready.text },
   building: { label: "Building", text: BUILD_TONE.building.text },
-  waiting: { label: "Not built", text: "text-warning-foreground" },
   stale: { label: "Stale", text: "text-warning-foreground" },
   retired: { label: "Retired", text: "text-warning-foreground" },
   failed: { label: "Failed", text: BUILD_TONE.failed.text },
@@ -248,7 +247,7 @@ function ImageRow({ image }: { image: BarImage }) {
 /** Each snapshot image's newest builds as bars, after devl's uptime bars. The factory keeps no uptime history, so builds stand in for days. */
 /** `ticking` is false while reconcile has never run, which is what starts a build. */
 export function BuildBars({ images, ticking, className }: { images: BarImage[]; ticking: boolean; className?: string }) {
-  const worst = images.some((i) => i.state === "failed") ? "failed" : images.length === 0 || images.some((i) => i.state !== "ready") ? "waiting" : "ready";
+  const worst = images.some((i) => i.state === "failed") ? "failed" : images.some((i) => i.state !== "ready") ? "waiting" : images.length === 0 ? "none" : "ready";
   const affected = images.filter((i) => i.state !== "ready");
   const all = images.flatMap((i) => i.builds);
   const share = succeeded(all);
@@ -257,19 +256,19 @@ export function BuildBars({ images, ticking, className }: { images: BarImage[]; 
     <section aria-label="Snapshot builds" className={cn("@container w-full rounded-xl border bg-card text-card-foreground", className)}>
       <header className={cn("flex items-start justify-between gap-3 p-4", images.length > 0 && "border-b")}>
         <div className="flex min-w-0 items-start gap-2.5">
-          <span className={cn("mt-0.5 flex size-5 shrink-0 items-center justify-center [&_svg]:size-5", worst === "ready" && "text-success", worst === "waiting" && "text-warning", worst === "failed" && "text-destructive")}>
-            {worst === "ready" ? <CheckCircle2Icon /> : worst === "waiting" ? <AlertTriangleIcon /> : <XCircleIcon />}
+          <span className={cn("mt-0.5 flex size-5 shrink-0 items-center justify-center [&_svg]:size-5", worst === "none" && "text-muted-foreground", worst === "ready" && "text-success", worst === "waiting" && "text-warning", worst === "failed" && "text-destructive")}>
+            {worst === "none" ? <CircleDashedIcon /> : worst === "ready" ? <CheckCircle2Icon /> : worst === "waiting" ? <AlertTriangleIcon /> : <XCircleIcon />}
           </span>
           <div className="flex min-w-0 flex-col gap-0.5">
             <h2 className="text-balance font-medium text-sm">
-              {images.length === 0 ? "No snapshot built yet" : worst === "ready" ? "Every snapshot is ready" : `${worst === "failed" ? "Build failed" : "Not ready"}: ${affected.map((i) => i.name).join(", ")}`}
+              {images.length === 0 ? "No warm snapshot yet" : worst === "ready" ? "Every snapshot is ready" : `${worst === "failed" ? "Build failed" : "Not ready"}: ${affected.map((i) => i.name).join(", ")}`}
             </h2>
             <p className="text-muted-foreground text-xs tabular-nums">
               {images.length === 0
                 ? ticking
-                  ? "Reconcile starts the first base build within a minute."
-                  : "Reconcile has not run yet. It starts the first build."
-                : `${all.length} ${all.length === 1 ? "build" : "builds"}. Keeps the newest ${SLOTS} builds per image.`}
+                  ? "Reconcile builds one for each enabled repository that has a recipe. Until then, jobs start from the agent image."
+                  : "Reconcile has not run yet. It builds one for each enabled repository that has a recipe."
+                : `${all.length} ${all.length === 1 ? "build" : "builds"}. Keeps the newest ${SLOTS} builds per repository.`}
             </p>
           </div>
         </div>

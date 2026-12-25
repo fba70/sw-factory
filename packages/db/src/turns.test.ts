@@ -137,15 +137,15 @@ describeDb("turn storage on Postgres", () => {
   describe("recordTurnFact", () => {
     const facts: TurnFact[] = [
       { kind: "sandbox_reserved", name: "fx-x", recipeHash: null },
-      { kind: "sandbox_attached", name: "fx-x", sandboxId, snapshotId, credential: "proxy" },
+      { kind: "sandbox_attached", name: "fx-x", sandboxId, snapshotId, credential: "gateway" },
       { kind: "workspace_prepared", path: "/workspace/x", baseSha: "a".repeat(40), mode: "scratch" },
-      { kind: "turn_started", runId: "trn-1", sandboxId, deadline: new Date("2026-11-24T15:00:00Z"), credential: "proxy" },
+      { kind: "turn_started", runId: "trn-1", sandboxId, deadline: new Date("2026-11-24T15:00:00Z"), credential: "gateway" },
       { kind: "turn_ended", outcome: "failed_lost", lastSeq: 0, costUsd: null },
       { kind: "pr_dispatched", requestSeq: null, runId: "trn-2", generation: 1 },
     ];
 
-    test("a sandbox attached before sandboxes recorded their credential reads as proxy for claude and unknown for another harness", async () => {
-      for (const [harness, expected] of [["claude", "proxy"], ["codex", null]] as const) {
+    test("a sandbox attached before sandboxes recorded their credential reads as the gateway for claude and unknown for another harness", async () => {
+      for (const [harness, expected] of [["claude", "gateway"], ["codex", null]] as const) {
         const c = await claimJob(pg.db, { source: "dashboard", externalId: randomUUID(), task: "Create hello.txt", repo, claimedBy: "owner", harness }, NO_LIMIT).then(started);
         const p = await loadTurnProgress(pg.db, c.turn);
         await pg.db.transaction((tx) =>
@@ -251,9 +251,9 @@ describeDb("turn storage on Postgres", () => {
       const c = await claim();
       for (const fact of [
         { kind: "sandbox_reserved", name: "fx-y", recipeHash: null },
-        { kind: "sandbox_attached", name: "fx-y", sandboxId, snapshotId, credential: "proxy" },
+        { kind: "sandbox_attached", name: "fx-y", sandboxId, snapshotId, credential: "gateway" },
         { kind: "workspace_prepared", path: "/workspace/y", baseSha: "b".repeat(40), mode: "scratch" },
-        { kind: "turn_started", runId: "trn-3", sandboxId, deadline: new Date("2026-11-24T15:00:00Z"), credential: "proxy" },
+        { kind: "turn_started", runId: "trn-3", sandboxId, deadline: new Date("2026-11-24T15:00:00Z"), credential: "gateway" },
       ] satisfies TurnFact[]) {
         expect(await recordTurnFact(pg.db, await loadTurnProgress(pg.db, c.turn), fact)).toBe("recorded");
       }
@@ -262,7 +262,7 @@ describeDb("turn storage on Postgres", () => {
       expect(await recordTurnFact(pg.db, await loadTurnProgress(pg.db, c.turn), { kind: "turn_ended", outcome: "done", lastSeq: 3, costUsd: 0.0042 })).toBe("recorded");
 
       const before = { attempts: await pg.db.select().from(attempts).where(eq(attempts.job, c.job)), turns: await pg.db.select().from(turns).where(eq(turns.job, c.job)) };
-      expect(before.turns[0]).toMatchObject({ state: "done", sessionId: "sess-1", sessionCostUsd: 0.0042, outcome: "done", lastSeq: 3, costUsd: 0.0042, runId: "trn-3", credential: "proxy", inputTokens: 1, outputTokens: 2, cacheReadTokens: 0, cacheWriteTokens: 0 });
+      expect(before.turns[0]).toMatchObject({ state: "done", sessionId: "sess-1", sessionCostUsd: 0.0042, outcome: "done", lastSeq: 3, costUsd: 0.0042, runId: "trn-3", credential: "gateway", inputTokens: 1, outputTokens: 2, cacheReadTokens: 0, cacheWriteTokens: 0 });
       expect(before.attempts[0]).toMatchObject({ sandboxName: "fx-y", sandboxId, snapshotId, workspacePath: "/workspace/y", sessionId: "sess-1" });
       await pg.db.update(turns).set({ state: "failed", sessionId: null, inputTokens: null, outputTokens: null, cacheReadTokens: null, cacheWriteTokens: null });
       await rebuild(pg.db);
@@ -370,7 +370,7 @@ describeDb("turn storage on Postgres", () => {
       const c = await claim();
       for (const fact of [
         { kind: "sandbox_reserved", name: "fx-pr", recipeHash: null },
-        { kind: "sandbox_attached", name: "fx-pr", sandboxId, snapshotId, credential: "proxy" },
+        { kind: "sandbox_attached", name: "fx-pr", sandboxId, snapshotId, credential: "gateway" },
         { kind: "workspace_prepared", path: "/workspace/pr", baseSha: "c".repeat(40), mode: "clone" },
       ] satisfies TurnFact[]) {
         expect(await recordTurnFact(pg.db, await loadTurnProgress(pg.db, c.turn), fact)).toBe("recorded");
@@ -415,7 +415,7 @@ describeDb("turn storage on Postgres", () => {
     async function endedTurn() {
       const c = await doneTurn();
       for (const fact of [
-        { kind: "turn_started", runId: "trn-turn", sandboxId, deadline: new Date("2026-11-26T18:00:00Z"), credential: "proxy" },
+        { kind: "turn_started", runId: "trn-turn", sandboxId, deadline: new Date("2026-11-26T18:00:00Z"), credential: "gateway" },
         { kind: "turn_ended", outcome: "done", lastSeq: 0, costUsd: null },
       ] satisfies TurnFact[]) {
         expect(await recordTurnFact(pg.db, await loadTurnProgress(pg.db, c.turn), fact)).toBe("recorded");
@@ -502,7 +502,7 @@ describeDb("turn storage on Postgres", () => {
       await pg.db.transaction((tx) => appendTurnLines(tx, { job: c.job, turn }, [session, ...reports.map(usage), waiting, finished].map((event, i) => line(i + 1, event))));
       const live = (await loadJobProgress(pg.db, c.job, NO_LIMIT)).spend.jobUsd;
       const ended = await loadTurnProgress(pg.db, turn);
-      const costUsd = await turnCostUsd(pg.db, ended, 0);
+      const costUsd = await turnCostUsd(pg.db, ended);
       expect(await recordTurnFact(pg.db, ended, { kind: "turn_ended", outcome: "done", lastSeq: reports.length + 3, costUsd })).toBe("recorded");
       return { turn, costUsd, live, total: (await loadJobProgress(pg.db, c.job, NO_LIMIT)).spend.jobUsd };
     }

@@ -75,7 +75,7 @@ try {
   await owner.capture("01-policy-defaults", POLICY_FORM);
 
   const codex = page.locator(POLICY_FORM).getByRole("combobox", { name: "Default harness" }).locator('option[value="codex"]');
-  expect((await codex.isDisabled()) && (await codex.innerText()).includes("(not connected)"), "a harness with no credential is marked not connected and cannot be picked as the repo's default", { label: await codex.innerText() });
+  expect((await codex.isEnabled()) && (await codex.innerText()) === "Codex", "the gateway key alone lets the owner pick Codex as the repo's default", { label: await codex.innerText() });
 
   const saved = await save(owner, { autonomy: "trial", maxRunning: "1", harness: "claude", model: "claude-sonnet-5-5" });
   expect(saved.outcome === "Saved.", "saving autonomy, cap and default harness says Saved.", { outcome: saved.outcome });

@@ -6,13 +6,11 @@ import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Locator, Page } from "playwright";
-import { localTasks } from "../../../../packages/sandbox/src";
 import { jobText, rebuildCheck, repeatedVersions, rows } from "../scripts/db";
 import { openDashboard, repoPill, reposPath } from "../scripts/drive";
 import { serveFakeGitHub } from "../scripts/fake-github";
-import { needsPipeline, runEnv } from "../scripts/run";
-
-needsPipeline("recipe-checks");
+import { runEnv } from "../scripts/run";
+import { runTasks } from "../scripts/tasks";
 
 const TURN_BUDGET_MS = 600_000;
 const suffix = randomUUID().slice(0, 6);
@@ -61,10 +59,6 @@ try {
   await page.getByRole("status").getByText(`API_TOKEN saved for ${repo}.`).waitFor();
   note({ step: "repo added with its recipe and API_TOKEN saved", repo, short });
 
-  const tasks = (() => {
-    for (const [name, value] of Object.entries(env)) process.env[name] = value;
-    return localTasks(env);
-  })();
   const timeline = page.getByRole("list", { name: "Activity log" });
   const attempt = AttemptNumber.parse(1);
   type Finished = { sha: string; producer: string; checks: { name: string; passed: boolean; outputTail: string }[]; error: string | null };
@@ -81,11 +75,11 @@ try {
     const key = await rows(`select key from jobs where id = '${job}'`);
     const sha = execFileSync("git", ["-C", join(env.FACTORY_LOCAL_SANDBOX_ROOT ?? "", "workspace", key), "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
     // A scratch workspace never opens a PR, so the reactor never reaches start_checks: the check starts the task under the reactor's key.
-    const { runId } = await tasks.start("runChecks", [{ job, attempt, sha }], checksKey(job, attempt, sha));
+    const { runId } = await runTasks.start("runChecks", [{ job, attempt, sha }], checksKey(job, attempt, sha));
     note({ step: "started runChecks at the scratch head", sha, runId, key: checksKey(job, attempt, sha) });
     const deadline = Date.now() + 180_000;
     while ((await rows(`select count(*) from events where type = 'checks.finished' and stream = 'attempt:${job}#1'`)) !== "1") {
-      check(Date.now() < deadline, `no checks.finished for ${job} within 3 minutes; status ${await tasks.status(runId)}`);
+      check(Date.now() < deadline, `no checks.finished for ${job} within 3 minutes; status ${await runTasks.status(runId)}`);
       await sleep(1_000);
     }
     const payload = JSON.parse(await rows(`select payload::text from events where type = 'checks.finished' and stream = 'attempt:${job}#1'`)) as Finished;

@@ -1,4 +1,4 @@
-import type { HarnessId } from "@factory/core";
+import { CODEX_CONTEXT_TOKENS, gatewayModel, HARNESSES, type HarnessId } from "@factory/core";
 import { LOGIN_FILES, type TurnAuth } from "../protocol";
 
 export type AuthOf<K extends TurnAuth["kind"]> = Extract<TurnAuth, { kind: K }>;
@@ -7,8 +7,22 @@ type CredentialEnv = { readonly [K in TurnAuth["kind"]]?: (auth: AuthOf<K>) => R
 
 export type ProfileCredentials = { env: CredentialEnv; loginFile: string | null };
 
-/** Claude Code on its own credential talks to api.anthropic.com only, the one host its sandbox may reach. */
+/** The model API is the one host of Claude Code's that its sandbox may reach. */
 const CLAUDE_DIRECT = { CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", DISABLE_AUTOUPDATER: "1", DISABLE_TELEMETRY: "1", CLAUDE_CODE_DISABLE_FEATURE_FLAGS: "1" } as const;
+
+/** Both agents refuse to start without a key. The sandbox's firewall replaces this one on its way to the gateway. */
+export const GATEWAY_KEY_PLACEHOLDER = "added-by-the-sandbox-firewall";
+
+/** Keeps every call that bills per token below the long-prompt price, which Codex's usage report cannot show. */
+const CODEX_PRICED_CONFIG = { model_context_window: CODEX_CONTEXT_TOKENS };
+
+/** The set-up of AI Gateway's Codex page. The catalog gives Codex the gateway's names and limits of the models. */
+const codexGatewayConfig = (baseUrl: string) => ({
+  ...CODEX_PRICED_CONFIG,
+  model_provider: "vercel",
+  model: gatewayModel("codex", HARNESSES.codex.models[0]?.id ?? ""),
+  model_providers: { vercel: { name: "Vercel AI Gateway", base_url: baseUrl, model_catalog_url: `${baseUrl}/models?catalog=full`, env_key: "AI_GATEWAY_API_KEY", wire_api: "responses" } },
+});
 
 export type ModelSetting = { via: "env"; name: string } | { via: "config_option" };
 
@@ -93,8 +107,6 @@ function claudeSessionMeta(root: string, exists: (path: string) => boolean): Ses
 export const SESSION_META: { readonly [H in HarnessId]: (root: string, exists: (path: string) => boolean) => SessionMeta | null } = {
   claude: claudeSessionMeta,
   codex: () => null,
-  cursor: () => null,
-  grok: () => null,
 };
 
 export const HARNESS_PROFILES: { readonly [H in HarnessId]: HarnessProfile & { harness: H } } = {
@@ -104,7 +116,7 @@ export const HARNESS_PROFILES: { readonly [H in HarnessId]: HarnessProfile & { h
     env: () => ({ IS_SANDBOX: "1" }),
     credentials: {
       env: {
-        proxy: (auth) => ({ ANTHROPIC_BASE_URL: auth.base_url, ANTHROPIC_AUTH_TOKEN: auth.token }),
+        gateway: () => ({ ANTHROPIC_BASE_URL: HARNESSES.claude.gateway?.baseUrl ?? "", ANTHROPIC_AUTH_TOKEN: GATEWAY_KEY_PLACEHOLDER, ANTHROPIC_API_KEY: "", ...CLAUDE_DIRECT }),
         api_key: (auth) => ({ ANTHROPIC_API_KEY: auth.value, ...CLAUDE_DIRECT }),
         oauth_token: (auth) => ({ CLAUDE_CODE_OAUTH_TOKEN: auth.value, ...CLAUDE_DIRECT }),
       },
@@ -120,29 +132,13 @@ export const HARNESS_PROFILES: { readonly [H in HarnessId]: HarnessProfile & { h
     harness: "codex",
     command: ["codex-acp"],
     env: (credsDir) => ({ CODEX_HOME: credsDir, NO_BROWSER: "1", INITIAL_AGENT_MODE: "agent-full-access" }),
-    credentials: { env: { api_key: (auth) => ({ CODEX_API_KEY: auth.value, DEFAULT_AUTH_REQUEST: JSON.stringify({ methodId: "api-key" }) }) }, loginFile: LOGIN_FILES.codex },
-    model: { via: "config_option" },
-    modeAfterNew: null,
-    user: "runner",
-    cancelGraceMs: CANCEL_GRACE_MS,
-    sessionMeta: null,
-  },
-  cursor: {
-    harness: "cursor",
-    command: ["agent", "--force", "--approve-mcps", "acp"],
-    env: (credsDir) => ({ NO_OPEN_BROWSER: "1", AGENT_CLI_CREDENTIAL_STORE: "file", XDG_CONFIG_HOME: credsDir }),
-    credentials: { env: { api_key: (auth) => ({ CURSOR_API_KEY: auth.value }) }, loginFile: LOGIN_FILES.cursor },
-    model: { via: "config_option" },
-    modeAfterNew: null,
-    user: "runner",
-    cancelGraceMs: CANCEL_GRACE_MS,
-    sessionMeta: null,
-  },
-  grok: {
-    harness: "grok",
-    command: ["grok", "agent", "--always-approve", "stdio"],
-    env: (credsDir) => ({ GROK_DISABLE_AUTOUPDATER: "1", DISABLE_TELEMETRY: "1", DISABLE_ERROR_REPORTING: "1", GROK_AUTH_PATH: `${credsDir}/auth.json` }),
-    credentials: { env: { api_key: (auth) => ({ XAI_API_KEY: auth.value }) }, loginFile: LOGIN_FILES.grok },
+    credentials: {
+      env: {
+        gateway: () => ({ AI_GATEWAY_API_KEY: GATEWAY_KEY_PLACEHOLDER, CODEX_CONFIG: JSON.stringify(codexGatewayConfig(HARNESSES.codex.gateway?.baseUrl ?? "")) }),
+        api_key: (auth) => ({ CODEX_API_KEY: auth.value, DEFAULT_AUTH_REQUEST: JSON.stringify({ methodId: "api-key" }), CODEX_CONFIG: JSON.stringify(CODEX_PRICED_CONFIG) }),
+      },
+      loginFile: LOGIN_FILES.codex,
+    },
     model: { via: "config_option" },
     modeAfterNew: null,
     user: "runner",

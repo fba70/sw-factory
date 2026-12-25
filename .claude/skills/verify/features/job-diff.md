@@ -6,7 +6,7 @@ The screen is a port of devl's code review (`https://devl.dev/r/code-review.json
 
 ## Sub-features
 
-- `diff-read` reads the work tree when the tab opens and on `Refresh`, never on a timer or a feed event. Local: the dashboard's Lens execs in the local workflow server's sandbox directories when `FACTORY_LOCAL_DEV=true`.
+- `diff-read` reads the work tree when the tab opens and on `Refresh`, never on a timer or a feed event. Local: the dashboard's Lens execs in the run's sandbox directories when `FACTORY_LOCAL_DEV=true`.
 - `diff-tree` lists the changed files by folder, with a status icon, `+`/`−` counts, a comment count, and a check once viewed. `Hide file tree` and `Show file tree` in the toolbar fold it. Below 900 px of container width (a phone, or the jobs side panel) the tree starts closed and opens as a drawer over the page that closes on `Escape`, a click outside, or a file chosen. In the side panel that `Escape` closes only the drawer and leaves the panel open. Local.
 - `diff-viewed` folds a file when its `Viewed` box is ticked and fills `<n> of <m> viewed`. Viewed state lives in memory and resets on reload. Local.
 - `diff-layout` switches `Split` and `Unified`, remembered in `localStorage` (`factory.diff.layout`). Below 900 px of container width the tab shows unified and hides the switch. Local.
@@ -23,8 +23,6 @@ The screen is a port of devl's code review (`https://devl.dev/r/code-review.json
 - Press `R`, or click `Review`, to open the review popover.
 
 ## Driving it with Playwright
-
-This recipe needs the pipeline, so it waits for step 4 of the move to Vercel ([SKILL.md](../SKILL.md)).
 
 Preconditions:
 

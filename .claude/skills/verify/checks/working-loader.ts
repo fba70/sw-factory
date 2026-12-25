@@ -1,7 +1,4 @@
 import { openDashboard } from "../scripts/drive";
-import { needsPipeline } from "../scripts/run";
-
-needsPipeline("working-loader");
 
 const task = `verify working-loader ${new Date().toISOString()}`;
 

@@ -33,7 +33,7 @@ const { saveSettings } = await import("./actions");
 
 const formOf = (fields: Record<string, string>) => {
   const form = new FormData();
-  for (const [name, value] of Object.entries({ requestId: randomUUID(), revision: "0", defaultHarness: "claude", defaultModel: "", maxRunning: "3", computeUsdPerHour: "0.158", ...fields })) form.set(name, value);
+  for (const [name, value] of Object.entries({ requestId: randomUUID(), revision: "0", defaultHarness: "claude", defaultModel: "", maxRunning: "3", computeUsdPerHour: String(DEFAULT_SETTINGS.computeUsdPerHour), ...fields })) form.set(name, value);
   return form;
 };
 

@@ -7,9 +7,9 @@ The owner invites a teammate by email address on `/settings/members`. The teamma
 - `members-invite` creates a seat that stays open for seven days, and mails the invite. The row says whether the mail went. Local.
 - `members-join` makes the seat active and binds it to the user on the first sign-in. Local.
 - `members-invite-again` mails an open or a removed address again and gives it seven new days. It asks first. Local.
-- `members-member-rights` gives a member 404 on the owner pages and their own `/settings/account`. Local. Their job, answer and takeover wait for the pipeline.
+- `members-member-rights` gives a member 404 on the owner pages and their own `/settings/account`. Local. Their job, answer and takeover run too.
 - `members-revoke` ends an open invite. Local.
-- `members-remove` ends the member's sessions and mails that address no more codes. Local. The hand back of their jobs (`driver.changed` with `how: "force"`) waits for the pipeline.
+- `members-remove` ends the member's sessions and mails that address no more codes. Local. The hand back of their jobs (`driver.changed` with `how: "force"`) follows.
 - `members-activity` lists the invited, joined, revoked and removed rows, with no job link. Local.
 
 ## How to get to it (user POV)

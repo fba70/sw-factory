@@ -100,7 +100,7 @@ export async function gitHubCall<S extends z.ZodType>(fetchFn: Fetch, request: G
       headers: {
         accept: "application/vnd.github+json",
         "x-github-api-version": "2022-11-28",
-        "user-agent": "marshal-factory",
+        "user-agent": "sw-factory",
         ...(request.authorization ? { authorization: request.authorization } : {}),
         ...(request.body === undefined ? {} : { "content-type": "application/json" }),
       },

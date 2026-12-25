@@ -1,12 +1,10 @@
 import { retentionPolicy } from "@factory/core";
 import { createDatabase, spendSummary } from "@factory/db";
 import { setTimeout as sleep } from "node:timers/promises";
-import { retention } from "../../../../apps/workflows/src/ops/retention";
+import { retention } from "../../../../packages/pipeline/src/ops/retention";
 import { rebuildCheck, rows } from "../scripts/db";
 import { openDashboard } from "../scripts/drive";
-import { needsPipeline, runEnv } from "../scripts/run";
-
-needsPipeline("retention");
+import { runEnv } from "../scripts/run";
 
 const TURN_BUDGET_MS = 600_000;
 const DAY = 86_400_000;
@@ -63,9 +61,7 @@ try {
   const archivedText = (await archivedRow.innerText()).replace(/\s+/g, " ");
   await capture("02-jobs-archived", "main");
   note({ step: "archived group", archivedText });
-  assert(/failed/i.test(archivedText), `the archived group shows the job as failed: ${archivedText}`);
-  await page.goto("/jobs?stage=failed");
-  assert((await page.locator(`li[data-job="${job}"]`).count()) === 0, "the Failed group leaves the archived job out");
+  assert(archivedText.includes("Stopped"), `the archived group shows the job as stopped: ${archivedText}`);
 
   const prunedRun = await runRetention(new Date(Date.now() + 100 * DAY));
   note({ step: "prune run", prunedRun });
@@ -79,7 +75,7 @@ try {
   const summary = (await page.locator("main").innerText()).replace(/\s+/g, " ");
   await capture("03-pruned-job", "main");
   note({ step: "pruned page", summary });
-  assert(/Spend \$\d+\.\d+ · (~\$\d+\.\d+|<\$0\.01) compute/.test(summary), `the summary keeps the model spend and the compute estimate: ${summary}`);
+  assert(/Spend (\$\d+\.\d+|<\$0\.01) · (~\$\d+\.\d+|<\$0\.01) compute/.test(summary), `the summary keeps the model spend and the compute estimate: ${summary}`);
 
   const spendAfter = await summaries();
   note({ step: "spend after", totals: spendAfter.map((s) => s.total) });

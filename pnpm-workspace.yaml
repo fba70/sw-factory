@@ -1,6 +1,8 @@
 packages:
   - "apps/*"
   - "packages/*"
-# esbuild works without its install script, which only makes its command start faster.
+# Each works without its install script: esbuild and SWC ship a binary per platform, and cbor-extract has a JavaScript fallback.
 allowBuilds:
+  "@swc/core": false
+  cbor-extract: false
   esbuild: false

@@ -278,7 +278,7 @@ test("the PR body is framed as the agent's and its mentions and closing keywords
 
   const [pull] = github.pulls;
   expect(pull?.body).toBe(
-    "> [!NOTE]\n> Written by the Marshal Factory agent. Mentions and issue-closing keywords below are disabled.\n\n" +
+    "> [!NOTE]\n> Written by the SW FACTORY agent. Mentions and issue-closing keywords below are disabled.\n\n" +
       "Thanks @\u200boctocat and @\u200bghost, mail me at me@example.com, not &#640;! F\u200bixes #12, c\u200bloses ski043/other#3, r\u200besolves: https://github.com/ski043/x/issues/9. We fix the bug." +
       "\n\n---\n_End of the agent's text._",
   );

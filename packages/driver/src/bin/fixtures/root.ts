@@ -11,7 +11,7 @@ export const CLAIMER = fileURLToPath(new URL("./claimer.ts", import.meta.url));
 export const STUBBORN_AGENT = fileURLToPath(new URL("./stubborn-agent.ts", import.meta.url));
 export const LEAKY_AGENT = fileURLToPath(new URL("./leaky-agent.ts", import.meta.url));
 export const HOSTILE_AGENT = fileURLToPath(new URL("./hostile-agent.mjs", import.meta.url));
-export const FIXTURE_LLM_TOKEN = `sft1.dHVybg.${"A".repeat(43)}`;
+export const FIXTURE_KEY = `sk-ant-api03-${"A".repeat(43)}`;
 export const ENV_AGENT = fileURLToPath(new URL("./env-agent.ts", import.meta.url));
 
 export function alive(pid: number): boolean {
@@ -31,12 +31,12 @@ export async function driverRoot() {
     root,
     bundle,
     workspace,
-    turn(input = false): { turn: TurnId; paths: TurnPaths } {
+    turn(input = false, auth: TurnInput["auth"] = { kind: "api_key", value: FIXTURE_KEY }): { turn: TurnId; paths: TurnPaths } {
       const turn = TurnId.parse(`turn_${process.pid}_${n++}`);
       const paths = turnPaths(root, turn);
       mkdirSync(paths.control, { recursive: true });
       if (input) {
-        const fields: TurnInput = { protocol: DRIVER_PROTOCOL, turn_id: turn, input_id: turn, prompt: "p", resume: null, cwd: "/workspace/demo", model: null, harness: "claude", auth: { kind: "proxy", base_url: "https://factory.test/api/llm", token: FIXTURE_LLM_TOKEN } };
+        const fields: TurnInput = { protocol: DRIVER_PROTOCOL, turn_id: turn, input_id: turn, prompt: "p", resume: null, cwd: "/workspace/demo", model: null, harness: "claude", auth };
         writeFileSync(paths.input, JSON.stringify(fields));
       }
       return { turn, paths };

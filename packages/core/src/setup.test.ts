@@ -1,8 +1,8 @@
 import { describe, expect, test } from "@factory/testing/test";
-import { baseSnapshotPhase, nextSetupStep, type SetupFacts, setupChecklist, setupRemaining } from "./setup";
+import { nextSetupStep, type SetupFacts, setupChecklist, setupRemaining } from "./setup";
 
-const FRESH: SetupFacts = { gitHubAccount: false, keyBackedUp: false, gitHubApp: false, webhookSecret: false, providerConnected: false, serverKey: false, baseSnapshot: "not_started", enabledRepo: false, anyJob: false, linear: "none", slack: "none" };
-const FINISHED: SetupFacts = { gitHubAccount: true, keyBackedUp: true, gitHubApp: true, webhookSecret: true, providerConnected: true, serverKey: true, baseSnapshot: "ready", enabledRepo: true, anyJob: true, linear: "connected", slack: "connected" };
+const FRESH: SetupFacts = { gitHubAccount: false, keyBackedUp: false, gitHubApp: false, webhookSecret: false, providerConnected: false, gatewayKey: false, agentImage: false, enabledRepo: false, anyJob: false, linear: "none", slack: "none" };
+const FINISHED: SetupFacts = { gitHubAccount: true, keyBackedUp: true, gitHubApp: true, webhookSecret: true, providerConnected: true, gatewayKey: true, agentImage: true, enabledRepo: true, anyJob: true, linear: "connected", slack: "connected" };
 
 const stateOf = (facts: SetupFacts) => Object.fromEntries(setupChecklist(facts).map((step) => [step.id, step.state]));
 
@@ -15,7 +15,7 @@ describe("setupChecklist", () => {
       ["github_app", "/setup/github-app"],
       ["install_app", "/setup/github-app"],
       ["provider", "/settings/harnesses"],
-      ["base_snapshot", "/health"],
+      ["agent_image", "/health"],
       ["repo", "/repos"],
       ["first_job", "/"],
       ["linear", "/setup/linear"],
@@ -31,7 +31,7 @@ describe("setupChecklist", () => {
       github_app: "todo",
       install_app: "todo",
       provider: "todo",
-      base_snapshot: "todo",
+      agent_image: "todo",
       repo: "todo",
       first_job: "todo",
       linear: "todo",
@@ -105,28 +105,15 @@ describe("setupChecklist", () => {
 
   test.each([
     [{ providerConnected: true }, "done"],
-    [{ serverKey: true }, "done"],
+    [{ gatewayKey: true }, "done"],
     [{}, "todo"],
   ] as const)("the provider step with %p is %s", (facts, state) => {
     expect(stateOf({ ...FRESH, ...facts }).provider).toBe(state);
   });
 
-  test.each(["not_started", "building", "failed", "exhausted"] as const)("the base snapshot step is todo while %s, with a detail", (phase) => {
-    const step = setupChecklist({ ...FRESH, baseSnapshot: phase }).find((s) => s.id === "base_snapshot");
-    expect(step?.state).toBe("todo");
-    expect(step?.detail).toBeString();
-  });
-});
-
-describe("baseSnapshotPhase", () => {
-  test.each([
-    [null, "not_started"],
-    [{ kind: "missing", failures: 0 }, "not_started"],
-    [{ kind: "missing", failures: 2 }, "failed"],
-    [{ kind: "exhausted", failures: 3 }, "exhausted"],
-    [{ kind: "building" }, "building"],
-    [{ kind: "ready" }, "ready"],
-  ] as const)("%p is %s", (state, phase) => {
-    expect(baseSnapshotPhase(state)).toBe(phase);
+  test("the agent image step is done once the deployment names an image", () => {
+    const step = (agentImage: boolean) => setupChecklist({ ...FRESH, agentImage }).find((s) => s.id === "agent_image");
+    expect(step(false)).toMatchObject({ state: "todo", detail: expect.stringContaining("FACTORY_SANDBOX_IMAGE") });
+    expect(step(true)?.state).toBe("done");
   });
 });

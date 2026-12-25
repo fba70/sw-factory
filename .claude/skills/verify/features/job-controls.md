@@ -10,8 +10,8 @@ On a job page a person can stop the job, interrupt or steer the running turn, ta
 - `ctl-takeover` makes the person the job's driver, and `ctl-handback` returns the job to the factory. Local.
 - `ctl-command` runs one command in the attempt's checkout and streams its output. The label's hint reads `Runs in the attempt's sandbox, in its checkout, not as root, for up to <n> s.` Local.
 - `ctl-retry` starts attempt 2 on a fresh branch. Local up to the request: the reactor waits for attempt 1's PR request to settle first.
-- `ctl-failing` is the `Factory failure` region above the next action, shown while the factory keeps failing to advance the job (3 failed reactor runs in a row) or after an effect gave up for good. It reads `The factory keeps failing to advance this job: <error>`, then `<n> failed runs in a row since <time>. The next try is at <time>.` A give-up reads `The factory gave up on <action> after <n> attempts: <error>`, or for a lost command whose stop kept failing on a held or live job `A command could not be stopped; the sandbox is left running: <reason>`, and `The factory does not try this again in this attempt.` The timeline has a row per failure and `The factory advanced the job again after <n> failed runs.` when a run reaches a wait. Not driven locally: it needs a step that throws; `apps/workflows/src/job/reactor-failure.test.ts` covers it.
-- `ctl-diff`, `ctl-files` read the attempt's sandbox through the Lens. Local: the dashboard's Lens reads the local workflow server's sandbox directories. The Diff tab is a code review, covered in [Job diff and review](./job-diff.md).
+- `ctl-failing` is the `Factory failure` region above the next action, shown while the factory keeps failing to advance the job (3 failed reactor runs in a row) or after an effect gave up for good. It reads `The factory keeps failing to advance this job: <error>`, then `<n> failed runs in a row since <time>. The next try is at <time>.` A give-up reads `The factory gave up on <action> after <n> attempts: <error>`, or for a lost command whose stop kept failing on a held or live job `A command could not be stopped; the sandbox is left running: <reason>`, and `The factory does not try this again in this attempt.` The timeline has a row per failure and `The factory advanced the job again after <n> failed runs.` when a run reaches a wait. Not driven locally: it needs a step that throws; `packages/pipeline/src/job/reactor-failure.test.ts` covers it.
+- `ctl-diff`, `ctl-files` read the attempt's sandbox through the Lens. Local: the dashboard's Lens reads the run's sandbox directories. The Diff tab is a code review, covered in [Job diff and review](./job-diff.md).
 
 ## How to get to it (user POV)
 
@@ -20,8 +20,6 @@ On a job page a person can stop the job, interrupt or steer the running turn, ta
 - Use `Retry job` on a failed job's page or its Inbox item.
 
 ## Driving it with Playwright
-
-This recipe needs the pipeline, so it waits for step 4 of the move to Vercel ([SKILL.md](../SKILL.md)).
 
 Preconditions:
 

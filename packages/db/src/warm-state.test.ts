@@ -1,4 +1,4 @@
-import { ProvisionHash, RecipeHash, RepoFullName, SandboxGroupId, SnapshotId, WarmKey } from "@factory/core";
+import { ProvisionHash, RecipeHash, RepoFullName, SnapshotId, WarmKey } from "@factory/core";
 import { describeDb, freshDatabase, type TestDatabase } from "@factory/testing";
 import { afterAll, beforeAll, expect, test } from "@factory/testing/test";
 import { randomBytes } from "node:crypto";
@@ -21,17 +21,16 @@ describeDb("the warm snapshot state /repos and /health share", () => {
   });
 
   const hex = () => randomBytes(32).toString("hex");
-  const group = SandboxGroupId.parse("sbg-dc2crkm7bikc73899050");
   const [current, older] = [ProvisionHash.parse(hex()), ProvisionHash.parse(hex())];
   const at = (minute: number) => new Date(Date.UTC(2026, 11, 8, 12, minute));
 
-  test("each overview's state follows the rows, so a never-retired ready snapshot on an older base stays stale behind a newer retired build", async () => {
+  test("each overview's state follows the rows, so a never-retired ready snapshot on an older image stays stale behind a newer retired build", async () => {
     const recipeHash = RecipeHash.parse(hex());
     await pg.db.insert(recipes).values({ hash: recipeHash, recipe: {} as never });
     let n = 0;
     const row = (repo: RepoFullName, minute: number, base: ProvisionHash, status: "ready" | "gone" | "building") => {
       n += 1;
-      const common = { id: `warm_s${n}` as never, repo, warmKey: WarmKey.parse(hex()), recipeHash, provisionHash: base, mainSha: "a".repeat(40), sandboxGroupId: group, startedAt: at(minute) };
+      const common = { id: `warm_s${n}` as never, repo, warmKey: WarmKey.parse(hex()), recipeHash, provisionHash: base, mainSha: "a".repeat(40), startedAt: at(minute) };
       if (status === "building") return { ...common, status, leaseOwner: "test", heartbeatAt: at(minute) };
       const built = { ...common, status, snapshotId: SnapshotId.parse(`snp-s${n}`), finishedAt: at(minute + 1) };
       return status === "gone" ? { ...built, retiredAt: at(minute + 2) } : built;
@@ -49,7 +48,7 @@ describeDb("the warm snapshot state /repos and /health share", () => {
       row(r(repos.building), 5, current, "building"),
     ]);
 
-    const states = Object.fromEntries((await warmSnapshotOverviews(pg.db, { provisionHash: current, sandboxGroupId: group })).map((o) => [o.repo, o.state]));
+    const states = Object.fromEntries((await warmSnapshotOverviews(pg.db, current)).map((o) => [o.repo, o.state]));
     expect(states).toEqual({ [repos.stale]: "stale", [repos.retired]: "none", [repos.ready]: "ready", [repos.building]: "building" });
   });
 });

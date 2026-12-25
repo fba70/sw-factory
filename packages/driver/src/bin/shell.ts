@@ -94,7 +94,7 @@ export async function runDriver(run: DriverRun): Promise<void> {
         case "update":
           return dispatch({ kind: "acp.update", update: message.update, now: Date.now() });
         case "notification":
-          return dispatch({ kind: "acp.notification", method: message.method, params: message.params });
+          return;
         case "permission":
           return dispatch({ kind: "acp.permission", request: message.id, toolCall: message.toolCall, options: message.options });
       }

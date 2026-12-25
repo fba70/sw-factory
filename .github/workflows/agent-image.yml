@@ -1,0 +1,72 @@
+name: Agent image
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["packages/sandbox/provision/**"]
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: agent-image-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      VERCEL_TEAM_ID: ${{ vars.VERCEL_TEAM_ID }}
+      VCR_REPOSITORY: ${{ vars.VCR_REPOSITORY }}
+    steps:
+      - name: Check the settings
+        id: settings
+        run: |
+          if [ -z "$VERCEL_TEAM_ID" ] || [ -z "$VCR_REPOSITORY" ]; then
+            message="Set the repository variables VERCEL_TEAM_ID and VCR_REPOSITORY to build the agent image. See packages/sandbox/provision/README.md."
+            echo "::notice title=Agent image skipped::$message"
+            echo "$message" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        if: steps.settings.outputs.ready
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        if: steps.settings.outputs.ready
+      - name: Log in to the registry
+        if: steps.settings.outputs.ready
+        uses: vercel/vcr-action/login@768239251a1d0187eefddeb7d752d38169a89899 # v1
+        with:
+          team: ${{ vars.VERCEL_TEAM_ID }}
+      - name: Name the image
+        id: image
+        if: steps.settings.outputs.ready
+        run: |
+          hash=$(cat packages/sandbox/provision/Dockerfile packages/sandbox/provision/base.sh | sha256sum | cut -c1-12)
+          ref="$VCR_REPOSITORY:${GITHUB_SHA::7}-$hash"
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          if docker buildx imagetools inspect "$ref" >/dev/null 2>&1; then echo "exists=true" >> "$GITHUB_OUTPUT"; fi
+      - name: Build and push
+        if: steps.settings.outputs.ready && !steps.image.outputs.exists
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: packages/sandbox/provision
+          platforms: linux/amd64
+          provenance: false
+          tags: ${{ steps.image.outputs.ref }}
+          outputs: type=image,push=true,oci-mediatypes=true,compression=zstd,compression-level=3,force-compression=true
+      - name: Print the setting
+        if: steps.settings.outputs.ready
+        env:
+          REF: ${{ steps.image.outputs.ref }}
+        run: |
+          {
+            echo "Set this on the Vercel project, then redeploy:"
+            echo
+            echo '```'
+            echo "FACTORY_SANDBOX_IMAGE=$REF"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

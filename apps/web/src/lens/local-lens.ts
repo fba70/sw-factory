@@ -1,4 +1,4 @@
-import { createLens, type Lens, type LensOptions, type LensSlot } from "@factory/driver/lens";
+import { createLens, type Lens, type LensOptions, type LensSandbox, type LensSlot } from "@factory/driver/lens";
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -13,9 +13,9 @@ const notFound = (sandboxId: string) => Object.assign(new Error(`sandbox ${sandb
  * each, as LocalSandboxApi writes them. A missing entry answers 404, which the Lens reads as an expired sandbox. The command sees
  * NODE_ENV, PATH, HOME and the entry's env, never the dashboard's own secrets.
  */
-function localLensSandbox(root: string) {
+function localLensSandbox(root: string): LensSandbox {
   return {
-    async exec(sandboxId: string, command: string, _owner?: undefined, signal?: AbortSignal): Promise<AsyncIterable<unknown>> {
+    async exec(sandboxId: string, command: string, { signal } = {}) {
       let env: Record<string, string>;
       try {
         if (!SANDBOX_ID.test(sandboxId)) throw notFound(sandboxId);

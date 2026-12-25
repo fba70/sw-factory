@@ -1,21 +1,12 @@
-import { SNAPSHOT_BUILD_MAX_FAILURES, type SnapshotBuildState } from "./snapshot-build";
-
-export type BaseSnapshotPhase = "not_started" | "building" | "failed" | "exhausted" | "ready";
-
-export function baseSnapshotPhase(state: SnapshotBuildState | null): BaseSnapshotPhase {
-  if (!state) return "not_started";
-  if (state.kind === "missing") return state.failures > 0 ? "failed" : "not_started";
-  return state.kind;
-}
-
 export interface SetupFacts {
   gitHubAccount: boolean;
   keyBackedUp: boolean;
   gitHubApp: boolean;
   webhookSecret: boolean;
   providerConnected: boolean;
-  serverKey: boolean;
-  baseSnapshot: BaseSnapshotPhase;
+  gatewayKey: boolean;
+  /** The deployment names the image job sandboxes start from. */
+  agentImage: boolean;
   enabledRepo: boolean;
   anyJob: boolean;
   linear: SourceSetupState;
@@ -25,7 +16,7 @@ export interface SetupFacts {
 /** A source connection as setup sees it: never saved, saved and being checked, refused, or working. */
 export type SourceSetupState = "none" | "connecting" | "connected" | "failed";
 
-export type SetupStepId = "sign_in" | "github_account" | "backup_key" | "github_app" | "install_app" | "provider" | "base_snapshot" | "repo" | "first_job" | "linear" | "slack";
+export type SetupStepId = "sign_in" | "github_account" | "backup_key" | "github_app" | "install_app" | "provider" | "agent_image" | "repo" | "first_job" | "linear" | "slack";
 export type SetupStepState = "done" | "todo";
 
 export interface SetupStep {
@@ -46,14 +37,6 @@ export interface SetupStep {
 type Progress = { state: SetupStepState; detail?: string; phase?: "checking" | "failed"; blocked?: true };
 
 const doneWhen = (done: boolean, todo: string): Progress => (done ? { state: "done" } : { state: "todo", detail: todo });
-
-const BASE_SNAPSHOT: Record<BaseSnapshotPhase, Progress> = {
-  not_started: { state: "todo", detail: "The factory starts building it within a minute of the deploy." },
-  building: { state: "todo", detail: "Building. Jobs start once it is ready." },
-  failed: { state: "todo", detail: `The last build failed. Reconcile retries within a minute, up to ${SNAPSHOT_BUILD_MAX_FAILURES} times in a row.` },
-  exhausted: { state: "todo", detail: `${SNAPSHOT_BUILD_MAX_FAILURES} builds failed in a row. Read the error under Snapshots on the Health page and click Build again.` },
-  ready: { state: "done" },
-};
 
 const SLACK: Record<SourceSetupState, Progress> = {
   none: { state: "todo", detail: "File jobs and answer questions from Slack." },
@@ -106,9 +89,9 @@ const STEPS: readonly { id: SetupStepId; title: string; href?: string; action?: 
     title: "Connect a provider",
     href: "/settings/harnesses",
     action: "Connect provider",
-    progress: (facts) => doneWhen(facts.providerConnected || facts.serverKey, "An API key or a subscription login, or ANTHROPIC_API_KEY in the deployment."),
+    progress: (facts) => doneWhen(facts.providerConnected || facts.gatewayKey, "An API key or a subscription login, or AI_GATEWAY_API_KEY in the deployment."),
   },
-  { id: "base_snapshot", title: "Wait for the base sandbox snapshot", href: "/health", action: "Open Health", progress: (facts) => BASE_SNAPSHOT[facts.baseSnapshot] },
+  { id: "agent_image", title: "Set the agent image", href: "/health", action: "Open Health", progress: (facts) => doneWhen(facts.agentImage, "Set FACTORY_SANDBOX_IMAGE in the deployment to the image job sandboxes start from.") },
   { id: "repo", title: "Add a repository", href: "/repos", action: "Add repository", progress: (facts) => doneWhen(facts.enabledRepo, "Any repository the GitHub App is installed on.") },
   { id: "first_job", title: "File the first job", href: "/", action: "File a job", progress: (facts) => doneWhen(facts.anyJob, "Describe a task on the dashboard home.") },
   { id: "linear", title: "Connect Linear", href: "/setup/linear", action: "Connect Linear", optional: true, progress: (facts) => LINEAR[facts.linear] },

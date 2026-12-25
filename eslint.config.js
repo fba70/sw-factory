@@ -37,11 +37,17 @@ const WEB_RAW_API = "apps/web/src/services.ts is the one place that holds the ra
 const WEB_SOURCE_LINK =
   "apps/web may not import @factory/sources/link or @factory/sources/slack-api: a source link and the Slack Web API client write to the source with its credentials, which belongs to Workflow tasks. The web app parses deliveries with @factory/sources.";
 const WEB_BY_NAME ="apps/web imports a package by its @factory name, so the boundary rules above apply to it.";
+const WEB_PIPELINE =
+  "Pipeline code holds credentials and controls sandboxes: only apps/web/src/pipeline may import @factory/pipeline or start runs with workflow/api. The rest of apps/web starts tasks through tasks() in services.ts.";
+const WEB_PIPELINE_DOORS =
+  "Only services.ts, the timer route and the operator route may import apps/web/src/pipeline: a page or a server action reaches a task through tasks() in services.ts.";
 const WEB_CHILD_PROCESS =
   "apps/web starts no processes: apps/web/src/lens/local-lens.ts is the one place that may, to read the local workflow server's sandboxes on disk.";
 const NO_CHILD_PROCESS = ["node:child_process", "child_process"].map((name) => ({ name, message: WEB_CHILD_PROCESS }));
 
-const webImports = (sandbox, processes = NO_CHILD_PROCESS) => [
+const PIPELINE_DOORS = ["apps/web/src/services.ts", "apps/web/src/app/api/cron/tick/route.ts", "apps/web/src/app/api/ops/tasks/route.ts"];
+
+const webImports = (sandbox, { processes = NO_CHILD_PROCESS, isDoor = false } = {}) => [
   "error",
   {
     paths: [
@@ -54,15 +60,20 @@ const webImports = (sandbox, processes = NO_CHILD_PROCESS) => [
       },
       sandbox,
       ...processes,
+      { name: "workflow/api", message: WEB_PIPELINE },
     ],
     patterns: [
+      { regex: "^@factory/pipeline(/|$)", message: WEB_PIPELINE },
+      ...(isDoor ? [] : [{ regex: "^\\.{1,2}/(.*/)?pipeline/", message: WEB_PIPELINE_DOORS }]),
       { regex: "^@factory/driver(?!/lens$)", message: WEB_SANDBOX },
       { regex: "^@factory/sources/(link|slack-api)$", message: WEB_SOURCE_LINK },
       { regex: "^\\.{1,2}/(.*/)?packages/", message: WEB_BY_NAME },
     ],
   },
 ];
+const WEB_DYNAMIC_PIPELINE = { selector: "ImportExpression[source.value=/^\\.{1,2}\\/(.*\\/)?pipeline\\//]", message: WEB_PIPELINE_DOORS };
 const WEB_DYNAMIC = [
+  { selector: "ImportExpression[source.value=/^(@factory\\/pipeline(\\/|$)|workflow\\/api$)/]", message: WEB_PIPELINE },
   { selector: "ImportExpression[source.value=/^@factory\\/(sandbox|driver)(\\/|$)/]", message: WEB_SANDBOX },
   { selector: "ImportExpression[source.value=/^@factory\\/sources\\/(link|slack-api)$/]", message: WEB_SOURCE_LINK },
   { selector: "ImportExpression[source.type!='Literal']", message: WEB_BY_NAME },
@@ -106,7 +117,7 @@ const RAW_HTML = "apps/web renders text, never HTML: sandbox output and other un
 const ONE_GATE = "Pages and server actions learn who is signed in from requirePrincipal() or requireCan() in apps/web/src/principal.ts, which re-run the admission check on every request.";
 
 export default defineConfig([
-  globalIgnores(["**/node_modules/**", "**/dist/**", "packages/db/drizzle/**", "**/.next/**", "**/next-env.d.ts", ".verify/**"]),
+  globalIgnores(["**/node_modules/**", "**/dist/**", "packages/db/drizzle/**", "**/.next/**", "**/.well-known/workflow/**", "**/next-env.d.ts", ".verify/**"]),
   ...tseslint.configs.recommended,
   {
     rules: {
@@ -134,22 +145,32 @@ export default defineConfig([
         { selector: "MemberExpression[property.name='getSession']", message: ONE_GATE },
         { selector: "JSXAttribute[name.name='dangerouslySetInnerHTML']", message: RAW_HTML },
         ...WEB_DYNAMIC,
+        WEB_DYNAMIC_PIPELINE,
       ],
     },
   },
-  { files: ["apps/web/src/auth.ts"], rules: { "no-restricted-syntax": ["error", ...WEB_DYNAMIC] } },
+  { files: ["apps/web/src/auth.ts"], rules: { "no-restricted-syntax": ["error", ...WEB_DYNAMIC, WEB_DYNAMIC_PIPELINE] } },
+  { files: PIPELINE_DOORS, rules: { "no-restricted-syntax": ["error", { selector: "MemberExpression[property.name='getSession']", message: ONE_GATE }, ...WEB_DYNAMIC] } },
   {
     files: ["apps/web/src/**/*.{ts,tsx}"],
     ignores: ["apps/web/src/**/*.test.ts"],
     rules: { "no-restricted-imports": webImports({ name: "@factory/sandbox", message: `${WEB_SANDBOX} ${WEB_RAW_API}` }) },
   },
   {
+    files: PIPELINE_DOORS,
+    rules: { "no-restricted-imports": webImports({ name: "@factory/sandbox", message: `${WEB_SANDBOX} ${WEB_RAW_API}` }, { isDoor: true }) },
+  },
+  {
     files: ["apps/web/src/services.ts"],
-    rules: { "no-restricted-imports": webImports({ name: "@factory/sandbox", importNames: ["SandboxClient", "connectPlatform", "connectOperator"], message: WEB_SANDBOX }) },
+    rules: { "no-restricted-imports": webImports({ name: "@factory/sandbox", importNames: ["SandboxClient", "connectPlatform", "connectOperator"], message: WEB_SANDBOX }, { isDoor: true }) },
   },
   {
     files: ["apps/web/src/lens/local-lens.ts"],
-    rules: { "no-restricted-imports": webImports({ name: "@factory/sandbox", message: `${WEB_SANDBOX} ${WEB_RAW_API}` }, []) },
+    rules: { "no-restricted-imports": webImports({ name: "@factory/sandbox", message: `${WEB_SANDBOX} ${WEB_RAW_API}` }, { processes: [] }) },
+  },
+  {
+    files: ["apps/web/src/pipeline/**/*.ts"],
+    rules: { "no-restricted-imports": ["error", { paths: NO_CHILD_PROCESS }], "no-restricted-syntax": ["error", { selector: "ImportExpression[source.type!='Literal']", message: WEB_BY_NAME }] },
   },
   {
     files: ["apps/web/src/**/*.{ts,tsx}"],

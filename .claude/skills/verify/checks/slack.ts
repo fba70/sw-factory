@@ -3,7 +3,7 @@ import { createDatabase, linkIdentity, schema, sealingKeysFrom, seedRepo, update
 import { FakeSlack, linkRequestId } from "@factory/testing";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { connectSlack } from "../../../../apps/workflows/src/ops/connect-slack";
+import { connectSlack } from "../../../../packages/pipeline/src/ops/connect-slack";
 import { openDashboard } from "../scripts/drive";
 import { clearSources, ownerId, setSeededRepo } from "../scripts/fresh-state";
 import { runEnv } from "../scripts/run";
@@ -43,8 +43,8 @@ try {
   await page.getByRole("button", { name: "Connect Slack" }).click();
   const savedStatus = (await page.getByRole("form", { name: "Slack credentials" }).locator("[role=status]:not(svg)").innerText()).trim();
   const saved = await slackRow();
-  // connectSlack is not registered on the local workflow server, so the start fails and the save reads Failed instead of Checking for good.
-  expect(saved?.state === "failed" && (saved.detail ?? "").includes("did not start") && savedStatus.startsWith("Saved"), "Connect Slack saves the connection, and a check that cannot start reads failed, not checking", { savedStatus, state: saved?.state });
+  // The local factory has no connectSlack task, so the connection stays at Checking until this check runs the task itself below.
+  expect(saved?.state === "connecting" && savedStatus.startsWith("Saved"), "Connect Slack saves the connection and says it is checking the token", { savedStatus, state: saved?.state });
   expect(!JSON.stringify(saved).includes(slack.botToken) && !JSON.stringify(saved).includes(slack.signingSecret), "the row holds no secret in the clear");
   await capture("03-setup-slack-saved");
   const savedFact = (await database.pool.query<{ payload: unknown }>("select payload from events where stream = 'source:slack' order by seq desc limit 1")).rows[0]?.payload;

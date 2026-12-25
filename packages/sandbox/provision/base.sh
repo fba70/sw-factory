@@ -1,24 +1,19 @@
 #!/usr/bin/env bash
-# Provisions the factory's base sandbox snapshot on Render's default image. Its sha256 identifies the build,
-# so any edit here, a pin bump included, builds a new snapshot.
+# Installs and checks the agent tools of the sandbox image that the Dockerfile beside it builds. The image's
+# identity is its tag, so an edit here reaches sandboxes only through a new build and a new FACTORY_SANDBOX_IMAGE.
 set -euo pipefail
 
 BUN_VERSION=1.4.5
 CLAUDE_AGENT_ACP_VERSION=0.110.1
 ACP_SDK_VERSION=2.9.1
 CODEX_ACP_VERSION=2.12.1
-GROK_VERSION=1.0.92
-GROK_SHA256=add4d201dbf2c0bd6077a36feb55a76939de30bae48dbb06f16b2307d38ceacb
-CURSOR_AGENT_VERSION=2026.11.22-e9042b2
-CURSOR_AGENT_URL=https://downloads.cursor.com/lab/$CURSOR_AGENT_VERSION/linux/x64/agent-cli-package.tar.gz
-CURSOR_AGENT_SHA256=7663b1c5d1b56e095ef8e23bef38d66df6cfd665c4873470214e0e411f0f97b3
-CURSOR_AGENT_DIR=/opt/cursor-agent/$CURSOR_AGENT_VERSION
 CHROME_HEADLESS_SHELL_VERSION=159.0.8154.59
 CHROME_HEADLESS_SHELL_URL=https://storage.googleapis.com/chrome-for-testing-public/$CHROME_HEADLESS_SHELL_VERSION/linux64/chrome-headless-shell-linux64.zip
 CHROME_HEADLESS_SHELL_SHA256=175781202ddace36fc99c5f7ea3d610bb43a6e0bebe318ac61fd4480b0d3f693
 CHROME_HEADLESS_SHELL_DIR=/opt/chrome-headless-shell/$CHROME_HEADLESS_SHELL_VERSION
 CHROME_HEADLESS_SHELL=/usr/local/bin/chrome-headless-shell
 AGENT_BROWSER_VERSION=0.45.1
+BASE_PACKAGES=(ca-certificates curl git gzip passwd procps sudo tar util-linux)
 # What chrome-headless-shell links against (no missing library in ldd), and fonts for Latin, CJK and emoji.
 BROWSER_PACKAGES=(libnss3 libnspr4 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libdbus-1-3 libxkbcommon0 libxcomposite1 libxdamage1
 	libxfixes3 libxrandr2 libgbm1 libpango-1.0-0 libcairo2 libasound2 libatspi2.0-0 libx11-6 libxcb1 libxext6
@@ -37,8 +32,11 @@ PSTACK_SKILLS=(poteto-mode how why tdd architect figure-it-out fix-ci fix-merge-
 	principle-never-block-on-the-human principle-outcome-oriented-execution principle-prove-it-works
 	principle-redesign-from-first-principles principle-separate-before-serializing-shared-state principle-sequence-verifiable-units
 	principle-subtract-before-you-add principle-test-behavior-not-implementation principle-type-system-discipline)
-NODE_MAJOR_MIN=22
+NODE_MAJOR_MIN=24
 RUNNER=runner
+# The image's default user. The platform runs commands as it, and as root through its sudo.
+SDK_USER=ubuntu
+SDK_DIR=/vercel/sandbox
 FACTORY_DIR=/opt/factory
 PSTACK_DIR=$FACTORY_DIR/pstack
 PSTACK_PLUGIN=$PSTACK_DIR/plugins/pstack
@@ -48,7 +46,7 @@ AGENT_TASKS=4096
 AGENT_FILE_BYTES=1073741824
 AGENT_OPEN_FILES=8192
 # .codex holds an installation_id that every job would share.
-AGENT_HOME_STATE=(.codex .grok .cursor .config/cursor .cache/cursor-compile-cache .agent-browser)
+AGENT_HOME_STATE=(.codex .agent-browser)
 
 log() { printf 'base: %s\n' "$*" >&2; }
 fail() {
@@ -66,26 +64,6 @@ check_sha256() {
 	[ "$got" = "$2" ] && return
 	log "$1 has sha256 $got, want $2"
 	return 1
-}
-
-unpack_grok() {
-	local br=$1 want=$2 dest=$3
-	mkdir -p "$(dirname "$dest")"
-	node -e 'const fs = require("node:fs");
-fs.writeFileSync(process.argv[2], require("node:zlib").brotliDecompressSync(fs.readFileSync(process.argv[1])), { mode: 0o755 });' "$br" "$dest.part"
-	if ! check_sha256 "$dest.part" "$want"; then
-		rm -f "$dest.part"
-		fail "refusing $br"
-	fi
-	mv -f "$dest.part" "$dest"
-}
-
-unpack_cursor() {
-	local tarball=$1 want=$2 dest=$3
-	check_sha256 "$tarball" "$want" || fail "refusing $tarball"
-	rm -rf "$dest"
-	mkdir -p "$dest"
-	tar -xzf "$tarball" -C "$dest" --strip-components=1 --no-same-owner
 }
 
 unpack_chrome() {
@@ -117,14 +95,14 @@ install_pstack() {
 
 runner_home() { getent passwd "$RUNNER" | cut -d: -f6; }
 
-# Codex, Grok and Cursor all discover skills in ~/.agents/skills.
+# Codex discovers skills in ~/.agents/skills.
 link_agent_skills() {
 	local skills name
 	skills=$(runner_home)/.agents/skills
 	rm -rf "$(dirname "$skills")"
 	mkdir -p "$skills"
 	for name in "${PSTACK_SKILLS[@]}"; do ln -s "$PSTACK_PLUGIN/skills/$name" "$skills/$name"; done
-	# The driver writes the factory skill at turn start, so the skill travels with the driver bundle, not the snapshot.
+	# The driver writes the factory skill at turn start, so the skill travels with the driver bundle, not the image.
 	ln -s "$FACTORY_PLUGIN/skills/factory" "$skills/factory"
 	chown -hR root:root "$(dirname "$skills")"
 	chmod 0755 "$(dirname "$skills")" "$skills"
@@ -135,12 +113,10 @@ home_dirs() { printf '%s\n' /root "$(runner_home)"; }
 install() {
 	[ "$(id -u)" = 0 ] || fail "install must run as root"
 	have node || fail "node is missing from the base image"
-	local -a packages=("${BROWSER_PACKAGES[@]}")
-	have git || packages+=(ca-certificates git)
-	have curl || packages+=(ca-certificates curl)
+	local -a packages=("${BASE_PACKAGES[@]}" "${BROWSER_PACKAGES[@]}")
 	log "apt-get install ${packages[*]}"
 	export DEBIAN_FRONTEND=noninteractive
-	# The egress allow-list admits only HTTPS to deb.debian.org, which also serves debian-security.
+	# A sandbox's egress allow-list admits only HTTPS to deb.debian.org, which also serves debian-security.
 	for src in /etc/apt/sources.list /etc/apt/sources.list.d/*; do
 		if [ -f "$src" ]; then sed -i -E 's#https?://(deb|security)\.debian\.org/#https://deb.debian.org/#g' "$src"; fi
 	done
@@ -161,19 +137,6 @@ install() {
 	ln -f "$FACTORY_DIR/node_modules/@agent-browser/cli-linux-x64-gnu/bin/agent-browser" "$FACTORY_DIR/node_modules/agent-browser/bin/agent-browser-linux-x64"
 	chmod 0755 "$FACTORY_DIR/node_modules/agent-browser/bin/agent-browser-linux-x64"
 	ln -sfn "$FACTORY_DIR/node_modules/agent-browser/bin/agent-browser-linux-x64" /usr/local/bin/agent-browser
-	unpack_grok "$FACTORY_DIR/node_modules/@xai-official/grok-linux-x64/bin/grok.br" "$GROK_SHA256" "$FACTORY_DIR/grok/grok-$GROK_VERSION"
-	ln -sfn "$FACTORY_DIR/grok/grok-$GROK_VERSION" /usr/local/bin/grok
-
-	local tarball
-	tarball=$(mktemp)
-	log "download $CURSOR_AGENT_URL"
-	curl -fsSL --proto =https -o "$tarball" "$CURSOR_AGENT_URL"
-	unpack_cursor "$tarball" "$CURSOR_AGENT_SHA256" "$CURSOR_AGENT_DIR"
-	rm -f "$tarball"
-	chown -R root:root "$CURSOR_AGENT_DIR"
-	chmod -R a+rX,go-w "$(dirname "$CURSOR_AGENT_DIR")"
-	ln -sfn "$CURSOR_AGENT_DIR/cursor-agent" /usr/local/bin/agent
-
 	local zip
 	zip=$(mktemp)
 	log "download $CHROME_HEADLESS_SHELL_URL"
@@ -192,9 +155,9 @@ install() {
 	chown "$RUNNER:$RUNNER" "$WORKSPACE_DIR"
 	chown -R root:root "$FACTORY_DIR"
 	chmod -R a+rX,go-w "$FACTORY_DIR"
-	# Render's base image ships files under /usr/local (e.g. bin/doppler) that the runner can write; root runs from there.
-	chown -hR root:root /usr/local
-	chmod -R go-w /usr/local
+	# The Node image unpacks some files under /usr/local and /opt with their archive's owner; root runs from there.
+	chown -hR root:root /usr/local /opt
+	chmod -R go-w /usr/local /opt
 
 	local home state
 	for home in $(home_dirs); do
@@ -211,13 +174,34 @@ verify_containment() {
 	for dir in "${dirs[@]}" "$(npm prefix --global)" "$(npm root --global)"; do
 		if [ -e "$dir" ] && runner_writable "$dir"; then fail "$dir, on root's PATH or npm's global prefix, is writable by $RUNNER"; fi
 	done
-	found=$(as_runner find "$FACTORY_DIR" "$(dirname "$CURSOR_AGENT_DIR")" "$(dirname "$CHROME_HEADLESS_SHELL_DIR")" /usr/local "$(runner_home)/.agents" -writable -print -quit 2>/dev/null) || true
+	found=$(as_runner find "$FACTORY_DIR" "$(dirname "$CHROME_HEADLESS_SHELL_DIR")" /usr/local "$(runner_home)/.agents" -writable -print -quit 2>/dev/null) || true
 	[ -z "$found" ] || fail "$found is writable by $RUNNER"
 	if as_runner sudo -n true >/dev/null 2>&1; then fail "$RUNNER can sudo"; fi
 	for group in $(id -nG "$RUNNER"); do
 		case "$group" in root | sudo | wheel | adm | docker | disk) fail "$RUNNER is in group $group" ;; esac
 	done
 	log "setuid binaries: $(find / -xdev -perm -4000 -type f 2>/dev/null | sort | tr '\n' ' ')"
+}
+
+verify_sdk_user() {
+	local uid stat path
+	uid=$(id -u "$SDK_USER" 2>/dev/null) || fail "user $SDK_USER is missing"
+	[ "$uid" != 0 ] || fail "$SDK_USER is root"
+	(cd / && runuser -u "$SDK_USER" -- sudo -n true) || fail "$SDK_USER cannot sudo without a password"
+	stat=$(stat -c '%U %a' "$SDK_DIR") || fail "$SDK_DIR is missing"
+	[ "$stat" = "$SDK_USER 700" ] || fail "$SDK_DIR is $stat, want $SDK_USER 700"
+	for path in "$SDK_DIR" "$(getent passwd "$SDK_USER" | cut -d: -f6)"; do
+		if as_runner test -r "$path" || as_runner test -w "$path" || as_runner test -x "$path"; then fail "$RUNNER can reach $path"; fi
+	done
+}
+
+# The extra arguments are env assignments for agent-browser.
+verify_browser() {
+	local probe_home=$1
+	shift
+	as_runner env HOME="$probe_home" TMPDIR="$probe_home" AGENT_BROWSER_EXECUTABLE_PATH="$CHROME_HEADLESS_SHELL" AGENT_BROWSER_NO_VERSION_CHECK=1 "$@" \
+		agent-browser open 'data:text/html,<h1>ok</h1>' >&2 || fail "$RUNNER cannot open a page with agent-browser"
+	as_runner env HOME="$probe_home" TMPDIR="$probe_home" agent-browser close >&2 || fail "agent-browser did not close the browser"
 }
 
 # The driver's prlimit wrapper: each target cut to root's hard limit, since runner can't raise one.
@@ -250,14 +234,11 @@ verify_skills() {
 	printf '%s' "$version"
 }
 
-# Grok and Codex list ~/.agents/skills offline, so a harness bump that stops looking there fails the build, not a turn.
+# Codex lists ~/.agents/skills offline, so a harness bump that stops looking there fails the build, not a turn.
 verify_discovery() {
 	local probe_home=$1 listed
 	as_runner ln -s "$(runner_home)/.agents" "$probe_home/.agents"
 	as_runner mkdir -p "$probe_home/codex"
-	listed=$(as_runner env HOME="$probe_home" TMPDIR="$probe_home" GROK_DISABLE_AUTOUPDATER=1 grok inspect --json |
-		node -e 'console.log(JSON.parse(require("node:fs").readFileSync(0, "utf8")).skills.map((s) => s.name).join(" "))') || fail "$RUNNER cannot run grok inspect"
-	[[ " $listed " == *" poteto-mode "* ]] || fail "grok lists skills [$listed], without poteto-mode"
 	listed=$(as_runner env HOME="$probe_home" TMPDIR="$probe_home" CODEX_HOME="$probe_home/codex" codex debug prompt-input ok 2>/dev/null) || fail "$RUNNER cannot run codex debug prompt-input"
 	[[ $listed == *"pstack:poteto-mode: "* ]] || fail "codex does not list pstack:poteto-mode"
 }
@@ -268,17 +249,17 @@ verify_no_agent_state() {
 	local home state
 	for home in $(home_dirs); do
 		for state in "${AGENT_HOME_STATE[@]}"; do
-			[ ! -e "$home/$state" ] || fail "$home/$state would ship in the snapshot"
+			[ ! -e "$home/$state" ] || fail "$home/$state would ship in the image"
 		done
 	done
 }
 
 verify() {
 	local missing="" tool
-	for tool in node npm git bun claude-agent-acp codex-acp codex agent grok chrome-headless-shell agent-browser runuser prlimit; do have "$tool" || missing="$missing $tool"; done
+	for tool in bash base64 curl tar gzip git node npm bun claude-agent-acp codex-acp codex chrome-headless-shell agent-browser runuser flock setsid prlimit ps sudo; do have "$tool" || missing="$missing $tool"; done
 	[ -z "$missing" ] || fail "missing tools:$missing"
 
-	local node_version bun_version git_version acp_version sdk_version codex_acp_version cursor_version grok_version chrome_version agent_browser_version pstack_version runner_uid probe_home
+	local node_version bun_version git_version acp_version sdk_version codex_acp_version chrome_version agent_browser_version pstack_version runner_uid probe_home
 	node_version=$(node -p 'process.versions.node')
 	[ "${node_version%%.*}" -ge "$NODE_MAJOR_MIN" ] || fail "node $node_version is older than $NODE_MAJOR_MIN"
 	bun_version=$(bun --version)
@@ -302,32 +283,40 @@ verify() {
 	# The agents write per-user state on any run, so runner probes them from a home that is thrown away.
 	probe_home=$(as_runner mktemp -d)
 	as_runner env HOME="$probe_home" TMPDIR="$probe_home" CODEX_HOME="$probe_home/codex" codex --version >/dev/null || fail "$RUNNER cannot run codex"
-	cursor_version=$(as_runner env HOME="$probe_home" TMPDIR="$probe_home" agent --version) || fail "$RUNNER cannot run agent"
-	[ "$cursor_version" = "$CURSOR_AGENT_VERSION" ] || fail "agent is $cursor_version, want $CURSOR_AGENT_VERSION"
-	grok_version=$(as_runner env HOME="$probe_home" TMPDIR="$probe_home" GROK_DISABLE_AUTOUPDATER=1 grok --version | cut -d' ' -f2) || fail "$RUNNER cannot run grok"
-	[ "$grok_version" = "$GROK_VERSION" ] || fail "grok is $grok_version, want $GROK_VERSION"
 	agent_browser_version=$(as_runner env HOME="$probe_home" TMPDIR="$probe_home" agent-browser --version | awk '{ print $NF }') || fail "$RUNNER cannot run agent-browser"
 	[ "$agent_browser_version" = "$AGENT_BROWSER_VERSION" ] || fail "agent-browser is $agent_browser_version, want $AGENT_BROWSER_VERSION"
-	as_runner env HOME="$probe_home" TMPDIR="$probe_home" AGENT_BROWSER_EXECUTABLE_PATH="$CHROME_HEADLESS_SHELL" AGENT_BROWSER_NO_VERSION_CHECK=1 \
-		agent-browser open 'data:text/html,<h1>ok</h1>' >&2 || fail "$RUNNER cannot open a page with agent-browser"
-	as_runner env HOME="$probe_home" TMPDIR="$probe_home" agent-browser close >&2 || fail "agent-browser did not close the browser"
+	# A container build may forbid the user namespaces Chrome's sandbox needs; verify-live opens the page without the flag.
+	verify_browser "$probe_home" AGENT_BROWSER_ARGS=--no-sandbox
 	pstack_version=$(verify_skills)
 	verify_discovery "$probe_home"
 	rm -rf "$probe_home"
 	as_runner node -e "require('$FACTORY_DIR/node_modules/@agentclientprotocol/sdk/package.json')" ||
 		fail "$RUNNER cannot read @agentclientprotocol/sdk"
+	verify_sdk_user
 	verify_containment
 	verify_limits
 	verify_no_agent_state
 
-	node -e 'const [node, bun, git, claudeAgentAcp, acpSdk, codexAcp, cursorAgent, grok, chromeHeadlessShell, agentBrowser, pstack, runnerUid] = process.argv.slice(1);
-console.log(JSON.stringify({ node, bun, git, claudeAgentAcp, acpSdk, codexAcp, cursorAgent, grok, chromeHeadlessShell, agentBrowser, pstack, runnerUid: Number(runnerUid) }));' \
-		"$node_version" "$bun_version" "$git_version" "$acp_version" "$sdk_version" "$codex_acp_version" "$cursor_version" "$grok_version" "$chrome_version" "$agent_browser_version" "$pstack_version" "$runner_uid"
+	node -e 'const [node, bun, git, claudeAgentAcp, acpSdk, codexAcp, chromeHeadlessShell, agentBrowser, pstack, runnerUid] = process.argv.slice(1);
+console.log(JSON.stringify({ node, bun, git, claudeAgentAcp, acpSdk, codexAcp, chromeHeadlessShell, agentBrowser, pstack, runnerUid: Number(runnerUid) }));' \
+		"$node_version" "$bun_version" "$git_version" "$acp_version" "$sdk_version" "$codex_acp_version" "$chrome_version" "$agent_browser_version" "$pstack_version" "$runner_uid"
+}
+
+# What a container build cannot show: the sandbox's own kernel, its limits, and the browser as a turn starts it.
+verify_live() {
+	local probe_home
+	[ "$(id -u)" = 0 ] || fail "verify-live must run as root"
+	verify_sdk_user
+	verify_containment
+	verify_limits
+	probe_home=$(as_runner mktemp -d)
+	verify_browser "$probe_home"
+	rm -rf "$probe_home"
 }
 
 write_manifest() {
 	cat >"$FACTORY_DIR/package.json" <<JSON
-{ "private": true, "type": "module", "dependencies": { "@agentclientprotocol/claude-agent-acp": "$CLAUDE_AGENT_ACP_VERSION", "@agentclientprotocol/codex-acp": "$CODEX_ACP_VERSION", "@agentclientprotocol/sdk": "$ACP_SDK_VERSION", "@xai-official/grok": "$GROK_VERSION", "@xai-official/grok-linux-x64": "$GROK_VERSION", "agent-browser": "$AGENT_BROWSER_VERSION", "bun": "$BUN_VERSION" } }
+{ "private": true, "type": "module", "dependencies": { "@agentclientprotocol/claude-agent-acp": "$CLAUDE_AGENT_ACP_VERSION", "@agentclientprotocol/codex-acp": "$CODEX_ACP_VERSION", "@agentclientprotocol/sdk": "$ACP_SDK_VERSION", "agent-browser": "$AGENT_BROWSER_VERSION", "bun": "$BUN_VERSION" } }
 JSON
 	cat >"$FACTORY_DIR/package-lock.json" <<'LOCK'
 {
@@ -340,8 +329,6 @@ JSON
         "@agentclientprotocol/claude-agent-acp": "0.110.1",
         "@agentclientprotocol/codex-acp": "2.12.1",
         "@agentclientprotocol/sdk": "2.9.1",
-        "@xai-official/grok": "1.0.92",
-        "@xai-official/grok-linux-x64": "1.0.92",
         "agent-browser": "0.45.1",
         "bun": "1.4.5"
       }
@@ -686,12 +673,6 @@ JSON
       "peerDependencies": {
         "hono": "^4 || ^5.0.0-0"
       }
-    },
-    "node_modules/@iarna/toml": {
-      "version": "3.0.0",
-      "resolved": "https://registry.npmjs.org/@iarna/toml/-/toml-3.0.0.tgz",
-      "integrity": "sha512-td6ZUkz2oS3VeleBcN+m//Q6HlCFCPrnI0FZhrt/h4XqLEdOyYp2u21nd8MdsR+WJy5r9PTDaHTDDfhf4H4l6Q==",
-      "license": "ISC"
     },
     "node_modules/@modelcontextprotocol/sdk": {
       "version": "1.32.2",
@@ -1040,116 +1021,6 @@ JSON
       "integrity": "sha512-1bnPQqSxSuc3Ii6MhBysoWCg58j97aUjuCSZrGSmDxNqtytIi0k8utUenAwTZN4V5mXXYGsVUI9zeBqy+jBOSQ==",
       "license": "MIT",
       "peer": true
-    },
-    "node_modules/@xai-official/grok": {
-      "version": "1.0.92",
-      "resolved": "https://registry.npmjs.org/@xai-official/grok/-/grok-1.0.92.tgz",
-      "integrity": "sha512-tLFJjet/By28ylFusdhM+KXA5wlWxYBkhptW6sUbnuPicmROj23f57IIeWULK+VlKIA0pARkI4GKfdjwB1ol3w==",
-      "cpu": [
-        "arm64",
-        "x64"
-      ],
-      "hasInstallScript": true,
-      "license": "Apache-2.0",
-      "os": [
-        "darwin",
-        "linux",
-        "win32"
-      ],
-      "dependencies": {
-        "@iarna/toml": "^3.0.0"
-      },
-      "bin": {
-        "grok": "bin/grok"
-      },
-      "engines": {
-        "node": ">=20"
-      },
-      "optionalDependencies": {
-        "@xai-official/grok-darwin-arm64": "1.0.92",
-        "@xai-official/grok-darwin-x64": "1.0.92",
-        "@xai-official/grok-linux-arm64": "1.0.92",
-        "@xai-official/grok-linux-x64": "1.0.92",
-        "@xai-official/grok-win32-arm64": "1.0.92",
-        "@xai-official/grok-win32-x64": "1.0.92"
-      }
-    },
-    "node_modules/@xai-official/grok-darwin-arm64": {
-      "version": "1.0.92",
-      "resolved": "https://registry.npmjs.org/@xai-official/grok-darwin-arm64/-/grok-darwin-arm64-1.0.92.tgz",
-      "integrity": "sha512-sWqlpZz9xHMOfRa66iHBDkSG6BjRrEBSqALpVaCvuQZ/s3ZeME3+1YUXi1JLfq9DY5j0po6Yi34cf9791yqygg==",
-      "cpu": [
-        "arm64"
-      ],
-      "license": "Apache-2.0",
-      "optional": true,
-      "os": [
-        "darwin"
-      ]
-    },
-    "node_modules/@xai-official/grok-darwin-x64": {
-      "version": "1.0.92",
-      "resolved": "https://registry.npmjs.org/@xai-official/grok-darwin-x64/-/grok-darwin-x64-1.0.92.tgz",
-      "integrity": "sha512-v6kY1zqEcIwI5my2IrrOi49eet2s0rVc7Wb2ygeBIUAUZAO45SZVFfRi8UD/wuk8YTF2EHcnczXp8KoEvmQH5Q==",
-      "cpu": [
-        "x64"
-      ],
-      "license": "Apache-2.0",
-      "optional": true,
-      "os": [
-        "darwin"
-      ]
-    },
-    "node_modules/@xai-official/grok-linux-arm64": {
-      "version": "1.0.92",
-      "resolved": "https://registry.npmjs.org/@xai-official/grok-linux-arm64/-/grok-linux-arm64-1.0.92.tgz",
-      "integrity": "sha512-46QIUxdE7OP98cVzxEcMOZ8+aFUudQaOi/Wt7btE83xjpnHt2NbOGCNRLteAn5cAvIOJ+xF2hBpYdw8kVzB+Ug==",
-      "cpu": [
-        "arm64"
-      ],
-      "license": "Apache-2.0",
-      "optional": true,
-      "os": [
-        "linux"
-      ]
-    },
-    "node_modules/@xai-official/grok-linux-x64": {
-      "version": "1.0.92",
-      "resolved": "https://registry.npmjs.org/@xai-official/grok-linux-x64/-/grok-linux-x64-1.0.92.tgz",
-      "integrity": "sha512-qwls1sZya5yZorl7QcSvICMfANANRUSnCHMLJozAGZrmwwXeuBScJEHijNF5sjrDb3o+ivO0u65vtQNeLPesCA==",
-      "cpu": [
-        "x64"
-      ],
-      "license": "Apache-2.0",
-      "os": [
-        "linux"
-      ]
-    },
-    "node_modules/@xai-official/grok-win32-arm64": {
-      "version": "1.0.92",
-      "resolved": "https://registry.npmjs.org/@xai-official/grok-win32-arm64/-/grok-win32-arm64-1.0.92.tgz",
-      "integrity": "sha512-B7VpUeXjYLqjooy30v5WuzFlqxvViSrsD70+u2P9atu0Fkys0cvcWzo8qt3UHTm9szMkAaFaC+Ir6rewI/Pukg==",
-      "cpu": [
-        "arm64"
-      ],
-      "license": "Apache-2.0",
-      "optional": true,
-      "os": [
-        "win32"
-      ]
-    },
-    "node_modules/@xai-official/grok-win32-x64": {
-      "version": "1.0.92",
-      "resolved": "https://registry.npmjs.org/@xai-official/grok-win32-x64/-/grok-win32-x64-1.0.92.tgz",
-      "integrity": "sha512-BK+5YW14gMdiMYwJFhJgjgxmkp/R44KFJpzR021Vka1V8xiHx1OJekA+IOmY2GhDLaNg5mibpwmL0BClVILLpg==",
-      "cpu": [
-        "x64"
-      ],
-      "license": "Apache-2.0",
-      "optional": true,
-      "os": [
-        "win32"
-      ]
     },
     "node_modules/accepts": {
       "version": "2.0.0",
@@ -2696,6 +2567,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
 	case "${1:-}" in
 	install) install ;;
 	verify) verify ;;
-	*) fail "usage: base.sh install|verify" ;;
+	verify-live) verify_live ;;
+	*) fail "usage: base.sh install|verify|verify-live" ;;
 	esac
 fi

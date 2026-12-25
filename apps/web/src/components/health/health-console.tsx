@@ -36,9 +36,8 @@ const MOVE_BY_KEY: Partial<Record<KeyToken, 1 | -1>> = { j: 1, k: -1, down: 1, u
 const ARROWS: ReadonlySet<KeyToken> = new Set(["up", "down"]);
 
 /** The checks list and the selected check's detail, after devl's status console. */
-/** `opening` names a check to open on in place of the worst one, such as Snapshots when a base build notice shows there. */
-export function HealthConsole({ checks, history, opening = null }: { checks: ConsoleCheck[]; history: ReactNode; opening?: HealthSection | null }) {
-  const [selected, setSelected] = useState(() => openingCheck(checks, opening));
+export function HealthConsole({ checks, history }: { checks: ConsoleCheck[]; history: ReactNode }) {
+  const [selected, setSelected] = useState(() => openingCheck(checks));
   const rowRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const listRef = useRef<HTMLDivElement>(null);
 

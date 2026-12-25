@@ -22,7 +22,7 @@ test("the driver builds and its default bundle loads from a checkout path with a
   expect(existsSync(`${copy}/dist/report-mcp.mjs`)).toBe(true);
 
   const sha = /driver bundle ([0-9a-f]{12})/.exec(build.stdout.toString())?.[1];
-  const load = runSync([...RUN_TS, "--input-type=module", "-e", `import { loadDriverBundle } from ${JSON.stringify(`${copy}/src/host.ts`)}; console.log(loadDriverBundle().sha12);`]);
+  const load = runSync([...RUN_TS, "--input-type=module", "-e", `import { loadDriverBundle } from ${JSON.stringify(`${copy}/src/host.ts`)}; console.log(loadDriverBundle(${JSON.stringify(`${copy}/dist`)}).sha12);`]);
   expect(load.stderr.toString()).toBe("");
   expect(load.stdout.toString().trim()).toBe(sha ?? "no sha in the build output");
 });

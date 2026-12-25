@@ -1,4 +1,5 @@
 import type { NextConfig } from "next";
+import { withWorkflow } from "workflow/next";
 
 const STATIC_SECURITY_HEADERS = [
   { key: "X-Frame-Options", value: "DENY" },
@@ -10,7 +11,9 @@ const STATIC_SECURITY_HEADERS = [
 const config: NextConfig = {
   poweredByHeader: false,
   experimental: { mcpServer: false },
-  transpilePackages: ["@factory/core", "@factory/db", "@factory/driver", "@factory/events", "@factory/github", "@factory/sandbox", "@factory/sources"],
+  transpilePackages: ["@factory/core", "@factory/db", "@factory/driver", "@factory/events", "@factory/github", "@factory/pipeline", "@factory/sandbox", "@factory/sources", "@factory/testing"],
+  // The Lens script and the driver bundle are read from disk at run time, where the build cannot see the import.
+  outputFileTracingIncludes: { "/**": ["../../packages/driver/dist/**"] },
   headers: async () => [{ source: "/:path*", headers: STATIC_SECURITY_HEADERS }],
   redirects: async () => [
     { source: "/connect", destination: "/settings/harnesses", permanent: false },
@@ -19,4 +22,4 @@ const config: NextConfig = {
   ],
 };
 
-export default config;
+export default withWorkflow(config);

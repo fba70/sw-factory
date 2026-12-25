@@ -82,7 +82,7 @@ describe("the attempt rule", () => {
     expect(factory.sandboxAttached.payload.parse({ name: "fx-new", sandbox_id: "sbx-1", snapshot_id: "snp-1", credential: "subscription" }).credential).toBe("subscription");
     const started = { turn_id: "turn_1", run_id: "trn-1", sandbox_id: "sbx-1", deadline: "2026-11-29T10:00:00.000Z" };
     expect(factory.turnStarted.payload.parse(started).credential ?? null).toBeNull();
-    expect(factory.turnStarted.payload.parse({ ...started, credential: "proxy" }).credential).toBe("proxy");
+    expect(factory.turnStarted.payload.parse({ ...started, credential: "gateway" }).credential).toBe("gateway");
     expect(() => factory.turnStarted.payload.parse({ ...started, credential: "borrowed" })).toThrow();
   });
 

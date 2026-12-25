@@ -1,6 +1,6 @@
 # Analysis: move the factory from Render to Vercel and Neon
 
-Date: 2026-12-22. Status: analysis only. No code was changed, built, run or tested.
+Date: 2026-12-22. Status on 2026-12-25: the code changes of steps 1 to 6 are done. Nothing has run on a real Vercel project yet; section 9 has the state of each step. The rest of this document describes the code as it was before the change.
 
 The findings come from reading the code in this repo and the public platform docs. Platform limits and prices change, so check them again before you start. Statements marked **(check)** are not confirmed.
 
@@ -25,10 +25,10 @@ The findings come from reading the code in this repo and the public platform doc
 | Render product | Use in the factory | Main code |
 |---|---|---|
 | Web Service | Dashboard, webhooks, live streams, sign-in, model proxy | `apps/web` |
-| Workflows | All pipeline tasks | [apps/workflows/src/index.ts](../../apps/workflows/src/index.ts) |
+| Workflows | All pipeline tasks | `apps/workflows/src/index.ts` |
 | Sandboxes | One isolated machine per job attempt, plus short ones for checks, builds and logins | [packages/sandbox/src/client.ts](../../packages/sandbox/src/client.ts) |
-| Sandbox snapshots | A base image, and a warm image per repo | [packages/sandbox/src/snapshot-build.ts](../../packages/sandbox/src/snapshot-build.ts) |
-| Cron Job | Each minute, starts `reconcile` if something is due | [apps/reconcile/src/tick.ts](../../apps/reconcile/src/tick.ts) |
+| Sandbox snapshots | A base image, and a warm image per repo | `packages/sandbox/src/snapshot-build.ts` |
+| Cron Job | Each minute, starts `reconcile` if something is due | `apps/reconcile/src/tick.ts` |
 | Postgres | Event log, projections, live update signal | `packages/db` |
 
 [docs/tech-stack.md](../tech-stack.md) says that V1 of this product used Neon, Vercel and Modal. So this move goes partly back to a design that the author used before.
@@ -348,6 +348,7 @@ This is the proposed list for the new version. "New" means that the name does no
 | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | GitHub OAuth app. Used only to connect a GitHub account, not to sign in |
 | `NYLAS_API_KEY` (new) | Sends the sign-in codes. Optional in development |
 | `EMAIL_FROM` (new) | Sender address. Its domain must be verified in Nylas. Optional in development |
+| `NYLAS_GRANT_ID` (new) | Sends from a mailbox connected in Nylas instead, so no verified domain is needed |
 | `CRON_SECRET` (new) | Lets only Vercel start the one-minute timer |
 | `FACTORY_SANDBOX_IMAGE` (new) | Name and version of the agent image |
 
@@ -433,6 +434,19 @@ The Vercel Pro seat price is not included, because I did not check it.
 | Dependence moves from Render to Vercel | The same problem later | Keep both interfaces |
 
 ## 9. Recommended order
+
+*Status on 2026-12-25:*
+
+| Step | Status |
+|---|---|
+| 0. Small proof | **Open.** Nothing has run on a real Vercel project yet |
+| 1. Node.js | Code done |
+| 2. Prepare | Code done |
+| 3. Neon | Code done |
+| 4. Pipeline and sandboxes | Code done, proven with fakes and Neon only |
+| 5. AI Gateway | Code done, proven with fakes only |
+| 6. Clean up | Code done |
+| Live tests (`VERCEL_LIVE_TESTS=1`) | **Open.** Run them before the first real use: step 8 of [the deployment guide](../deployment.md#8-prove-the-sandbox-against-real-vercel) |
 
 0. **Small proof.** On Vercel Pro, run one real agent turn in a sandbox, follow it in short steps, then stop and restart the sandbox. Confirm that the plan includes the network allow-list.
    *Postponed on 2026-12-25, because no Vercel Pro project is connected yet. The steps go on with fakes and Neon. Each test that needs a real Vercel project goes behind one switch, `VERCEL_LIVE_TESTS=1`, which is off by default. Run this proof and those tests before the first deployment.*

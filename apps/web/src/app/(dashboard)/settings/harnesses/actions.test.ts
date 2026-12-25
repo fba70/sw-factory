@@ -25,7 +25,7 @@ mockModule(import.meta.resolve("../../../../services"), ({
   sealingKey: () => keys,
   tasks: async () => ({
     start: async (task: string, args: unknown[], key: string) => {
-      if (startFails) throw new Error("Render answered 503");
+      if (startFails) throw new Error("Platform 503");
       started.push({ task, args, key });
       return { runId: `trn-${started.length}` };
     },
@@ -133,18 +133,18 @@ describeDb("the Connect screen's saveApiKey action", () => {
 
   test("startLogin refuses a non-owner, and a second press while a login is open neither starts nor ends it", async () => {
     signedIn = null;
-    expect(await redirectOf(startLogin(providerForm("grok")))).toBe("/sign-in");
+    expect(await redirectOf(startLogin(providerForm("codex")))).toBe("/sign-in");
     expect(started).toEqual([]);
 
     signedIn = { id: "owner-1" };
-    expect(await redirectOf(startLogin(providerForm("grok")))).toBe("/settings/harnesses");
+    expect(await redirectOf(startLogin(providerForm("codex")))).toBe("/settings/harnesses");
     startFails = true;
-    expect(await redirectOf(startLogin(providerForm("grok")))).toBe("/settings/harnesses");
+    expect(await redirectOf(startLogin(providerForm("codex")))).toBe("/settings/harnesses");
     const logins = await database!.db.select().from(schema.connectionLogins);
     expect(logins).toHaveLength(1);
     const id = logins[0]!.id;
     expect(logins[0]?.state, "a failed start on the reused row leaves the live sign-in open").toBe("starting");
-    expect(started).toEqual([{ task: "connectLogin", args: [{ login: id, provider: "grok", actor: "user:owner-1" }], key: `connectLogin:${id}` }]);
+    expect(started).toEqual([{ task: "connectLogin", args: [{ login: id, provider: "codex", actor: "user:owner-1" }], key: `connectLogin:${id}` }]);
 
     startFails = false;
     const cancel = new FormData();
@@ -153,8 +153,8 @@ describeDb("the Connect screen's saveApiKey action", () => {
     expect((await database!.db.select().from(schema.connectionLogins))[0]?.state).toBe("cancelled");
 
     startFails = true;
-    expect(await redirectOf(startLogin(providerForm("grok")))).toBe("/settings/harnesses");
+    expect(await redirectOf(startLogin(providerForm("codex")))).toBe("/settings/harnesses");
     const [fresh] = await database!.db.select().from(schema.connectionLogins).where(eq(schema.connectionLogins.state, "failed"));
-    expect(fresh, "the press that opened the row ends it when the task will not start").toMatchObject({ provider: "grok", error: "Render could not start the sign-in sandbox. Try again." });
+    expect(fresh, "the press that opened the row ends it when the task will not start").toMatchObject({ provider: "codex", error: "The sign-in sandbox did not start. Try again." });
   });
 });

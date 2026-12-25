@@ -26,7 +26,7 @@ describeDb("heartbeats and delivery summaries on Postgres", () => {
   });
 
   const t = (iso: string) => new Date(`2026-12-08T${iso}Z`);
-  const reading = (inGroup: number) => ({ listed: inGroup + 1, group: { state: "counted" as const, inGroup, limit: 10 }, swept: { orphan: 1 } });
+  const reading = (listed: number) => ({ listed, swept: { orphan: 1 } });
 
   test("each name keeps its newest reading, and a retried older write does not move it back", async () => {
     await recordHeartbeat(pg.db, { name: "sweep", detail: reading(2) }, t("12:00:00"));

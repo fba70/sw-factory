@@ -1,6 +1,6 @@
 import { describe, expect, test } from "@factory/testing/test";
 import { JobId } from "./ids";
-import { hintKick, kickKey, localWorkflowsRequested, RETRY, SCHEMA_WAIT_SHARE, schemaWaitMs, TASK_TIMEOUT_SECONDS, type TaskName, WAKE_REKICK_MS, wakeKick, watchHintKick } from "./dispatch";
+import { hintKick, isTaskName, kickKey, localWorkflowsRequested, RETRY, SCHEMA_WAIT_SHARE, schemaWaitMs, TASK_TIMEOUT_SECONDS, type TaskName, WAKE_REKICK_MS, wakeKick, watchHintKick } from "./dispatch";
 
 describe("wakeKick", () => {
   const job = JobId.parse("dashboard:j1");
@@ -29,19 +29,21 @@ describe("watchHintKick", () => {
 
 test.each([
   [{ FACTORY_LOCAL_DEV: "true" }, true],
-  [{ FACTORY_LOCAL_DEV: "true", RENDER: "true" }, false],
   [{ FACTORY_LOCAL_DEV: "true", VERCEL: "1" }, false],
-  [{ RENDER_USE_LOCAL_DEV: "true" }, false],
   [{}, false],
 ])("local workflows are requested for %p: %p", (env, expected) => {
   expect(localWorkflowsRequested(env)).toBe(expected);
+});
+
+test("only a registered task is a task name", () => {
+  expect(["runTurn", "nope", "toString", ""].map(isTaskName)).toEqual([true, false, false, false]);
 });
 
 describe("schemaWaitMs", () => {
   test("a task with no retry and no schedule waits up to 2 min for web's migrate, a retried or scheduled one 30 s, each at most a quarter of its timeout", () => {
     const waits = Object.fromEntries((Object.keys(RETRY) as TaskName[]).map((task) => [task, schemaWaitMs(task) / 1_000]));
     expect(waits).toEqual({
-      runTurn: 30, openPr: 30, advanceJob: 30, reconcile: 30, configureWebhook: 30, runCommand: 75, connectLogin: 120, syncRepo: 30, buildBaseSnapshot: 120,
+      runTurn: 30, openPr: 30, advanceJob: 30, reconcile: 30, configureWebhook: 30, runCommand: 75, connectLogin: 120, syncRepo: 30,
       runChecks: 30, buildWarmSnapshot: 120, ingestSource: 30, pollSources: 30, retention: 30, connectLinear: 30, connectSlack: 15, slackSync: 30,
     });
   });

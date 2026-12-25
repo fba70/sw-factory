@@ -5,13 +5,13 @@ describe("warm snapshot labels", () => {
   test("Health names the db's warm state and calls it retired only when nothing usable is left", () => {
     expect(warmLabel("stale")).toBe("stale");
     expect(warmLabel("none")).toBe("retired");
-    expect(warmLine({ state: "stale", ready: false })).toContain("older base");
+    expect(warmLine({ state: "stale", ready: false })).toContain("older image");
     expect(warmLine({ state: "none", ready: false })).toStartWith("Retired");
   });
 
   test("a build in flight or a failure says whether the ready snapshot still serves", () => {
     expect(warmLine({ state: "building", ready: true })).toBe("Building, the ready snapshot serves meanwhile");
-    expect(warmLine({ state: "failed", ready: false })).toBe("Last build failed, jobs start from the base snapshot");
+    expect(warmLine({ state: "failed", ready: false })).toBe("Last build failed, jobs start from the agent image");
   });
 });
 
@@ -31,10 +31,6 @@ describe("openingCheck", () => {
   ] as const;
 
   test("opens on the first worst check", () => {
-    expect(openingCheck(checks, null)).toBe(1);
-  });
-
-  test("opens on the check a build notice belongs to, even when it is ok", () => {
-    expect(openingCheck(checks, "snapshots")).toBe(2);
+    expect(openingCheck(checks)).toBe(1);
   });
 });

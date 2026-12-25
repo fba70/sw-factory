@@ -104,6 +104,8 @@ export const driverNotice = defineEvent(
   z.strictObject({ level: z.enum(["info", "warn", "error"]), code: id, message: z.string().max(SUMMARY_MAX) }),
 );
 
+const Tokens = z.strictObject({ input: count, output: count, cache_read: count, cache_write: count });
+
 export const driverFinished = defineEvent(
   "turn",
   "driver.finished",
@@ -111,7 +113,9 @@ export const driverFinished = defineEvent(
   z.strictObject({
     stop: StopReason,
     stopped_by: id.nullable(),
-    tokens: z.strictObject({ input: count, output: count, cache_read: count, cache_write: count }),
+    tokens: Tokens,
+    /** The tokens by model, which price a turn whose harness reports no cost. */
+    models: z.array(z.strictObject({ model: id, tokens: Tokens })).max(32).optional(),
     error: z.string().max(SUMMARY_MAX).nullable(),
   }),
 );

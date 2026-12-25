@@ -1,5 +1,5 @@
 /** A token GitHub's own clip cut short (a review body, a name) no longer matches the full shapes, so any prefix goes. */
-export const TOKEN_FRAGMENT = /sft1\.[A-Za-z0-9_.-]*|\b(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]*/g;
+export const TOKEN_FRAGMENT = /\b(?:gh[pousr]_|github_pat_|vck_)[A-Za-z0-9_]*/g;
 export const SECRET_NAME = /KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|PRIVATE|AUTH|DATABASE_URL/i;
 
 export const DISPLAY_LINE_MAX = 2_000;

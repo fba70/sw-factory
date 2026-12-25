@@ -27,6 +27,8 @@ const demo = RepoFullName.parse("ski043/marshal-factory-demo");
 
 const { controlJob, createJob } = await import("./actions");
 
+const CLAUDE_KEY = "sk-ant-api03-not-a-real-key-0000";
+
 const jobForm = (harness: string, model = "", repo: string = demo) => {
   const form = new FormData();
   form.set("submissionId", randomUUID());
@@ -56,7 +58,9 @@ describeDb("the New job form's createJob action", () => {
     await seedRepo(database.db, demo);
   });
   beforeEach(async () => {
+    delete process.env.AI_GATEWAY_API_KEY;
     await database!.db.delete(schema.connections);
+    await saveConnection(database!.db, keys, "claude", { method: "api_key", apiKey: CLAUDE_KEY }, actorOf("owner1"));
     await database!.db.delete(schema.jobs);
   });
   afterAll(async () => {
@@ -91,9 +95,9 @@ describeDb("the New job form's createJob action", () => {
   });
 
   test("createJob refuses a model the harness does not list, and a harness with no connection", async () => {
+    expect(await outcomeOf(createJob({ error: null }, jobForm("codex")))).toEqual({ state: { error: "Codex is not connected. Connect it on the Connect page first." } });
     await saveConnection(database!.db, keys, "codex", { method: "api_key", apiKey: "sk-test-p4-5-000000000000" }, actorOf("owner1"));
-    expect(await outcomeOf(createJob({ error: null }, jobForm("codex", "grok-4.6")))).toEqual({ state: { error: "That harness does not offer this model. Pick one from the list." } });
-    expect(await outcomeOf(createJob({ error: null }, jobForm("grok")))).toEqual({ state: { error: "Grok Build is not connected. Connect it on the Connect page first." } });
+    expect(await outcomeOf(createJob({ error: null }, jobForm("codex", "claude-opus-5-5")))).toEqual({ state: { error: "That harness does not offer this model. Pick one from the list." } });
     expect(await outcomeOf(createJob({ error: null }, jobForm("gemini")))).toEqual({ state: { error: "Pick a harness." } });
     expect(await jobs(), "nothing was claimed").toEqual([]);
 
@@ -103,6 +107,13 @@ describeDb("the New job form's createJob action", () => {
       { harness: "claude", model: null },
       { harness: "codex", model: "gpt-6.2-sol" },
     ]);
+  });
+
+  test("with a gateway key every harness runs without a saved connection, and without one none does", async () => {
+    await database!.db.delete(schema.connections);
+    expect(await outcomeOf(createJob({ error: null }, jobForm("claude")))).toEqual({ state: { error: "Claude Code is not connected. Connect it on the Connect page first." } });
+    process.env.AI_GATEWAY_API_KEY = "vck_not-a-real-key";
+    for (const harness of ["claude", "codex"]) expect(await outcomeOf(createJob({ error: null }, jobForm(harness))), harness).toMatchObject({ redirect: expect.stringMatching(/^\/jobs\//) });
   });
 
   test("a form that names no harness files the job on the workspace default harness and model", async () => {

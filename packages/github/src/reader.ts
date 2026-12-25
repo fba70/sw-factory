@@ -306,7 +306,7 @@ export function prReader(credentials: AppCredentials, fetchFn: Fetch = fetch, re
         const path = `${repoPath(repo)}/actions/jobs/${jobId}/logs`;
         const response = await counted(`${GITHUB_API}${path}`, {
           method: "GET",
-          headers: { accept: "application/vnd.github+json", authorization, "user-agent": "marshal-factory" },
+          headers: { accept: "application/vnd.github+json", authorization, "user-agent": "sw-factory" },
           signal: AbortSignal.timeout(LOG_TIMEOUT_MS),
         });
         if (!response.ok) throw new GitHubError(response.status, "GET", path, "");

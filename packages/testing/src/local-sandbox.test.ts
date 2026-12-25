@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "./test";
-import { RUN_TS, start } from "./processes";
+import { start } from "./processes";
+import { RUN_TS } from "./run-ts";
 import { setTimeout as sleep } from "node:timers/promises";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -25,7 +26,7 @@ test("a sandbox created in a shared root is found, run in and terminated by a la
 
   const second = new LocalSandboxApi({}, { root });
   expect((await second.get(id)).name).toBe("job-1");
-  expect((await second.list({ name: "job-1" })).map((entry) => entry.sandbox.id)).toEqual([id]);
+  expect((await second.list({ name: "job-1" })).sandboxes.map((sandbox) => sandbox.id)).toEqual([id]);
   expect(await stdoutOf(second, id, "echo $MARK")).toBe("from-first\n");
   await second.terminate(id);
   second.dispose();
@@ -55,7 +56,7 @@ test("concurrent creates from separate processes all survive in a shared root", 
   const runs = Array.from({ length: 8 }, () => start([...RUN_TS, "--input-type=module", "-e", script], { env: { ...process.env } }));
   expect(await Promise.all(runs.map((run) => run.exited))).toEqual(Array(8).fill(0));
   const api = new LocalSandboxApi({}, { root });
-  expect(await api.list()).toHaveLength(40);
+  expect((await api.list()).sandboxes).toHaveLength(40);
   api.dispose();
 });
 
@@ -76,7 +77,7 @@ test("listing a shared root while other processes terminate sandboxes never fail
   }
   expect(await exited).toBe(0);
   expect(listings).toBeGreaterThan(0);
-  expect(await api.list()).toHaveLength(0);
+  expect((await api.list()).sandboxes).toHaveLength(0);
   api.dispose();
 });
 
@@ -145,3 +146,15 @@ test("a command that ignores TERM past its wall time is killed after the grace, 
     api.dispose();
   }
 }, 10_000);
+
+test("a second holder of a lock waits for it, or with -n learns at once that it is held", async () => {
+  const api = new LocalSandboxApi();
+  try {
+    const { id } = await api.create({});
+    const lock = `${api.root}/lock`;
+    const held = `exec 9>${lock}; flock 9 || exit 9; (exec 8>${lock}; flock -n 8; echo "second=$?"); exec 9>&-; exec 8>${lock}; flock -n 8; echo "free=$?"`;
+    expect(await stdoutOf(api, id, held)).toBe("second=1\nfree=0\n");
+  } finally {
+    api.dispose();
+  }
+});

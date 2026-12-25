@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { BUILD_SCRIPT } from "../scripts/build";
 import { createLens, inspectorCommand, type InspectorScript, LENS_LIMITS, type LensSlot, loadLensScript, WorkspacePath } from "./lens";
 
-const LLM_TOKEN = `sft1.turn_${"a".repeat(24)}.${"B".repeat(43)}`;
+const GATEWAY_KEY = `vck_${"B".repeat(43)}`;
 const clock = () => new Date("2026-11-29T12:00:00Z");
 
 let parent = "";
@@ -71,9 +71,9 @@ describe("the Lens", () => {
     expect(local.execs.at(-1)).toStartWith("node --input-type=module - ");
   });
 
-  test("planted ANSI, U+202E, <script> and an sft1. token come back marked and redacted", async () => {
+  test("planted ANSI, U+202E, <script> and a gateway key come back marked and redacted", async () => {
     const lens = createLens(local as unknown as SandboxApi, { clock, script: () => script });
-    const slot = slotWith({ "evil.txt": `\u001b[31mred\u001b[0m admin‮gnp.exe <script>alert(1)</script> ${LLM_TOKEN}\n` });
+    const slot = slotWith({ "evil.txt": `\u001b[31mred\u001b[0m admin‮gnp.exe <script>alert(1)</script> ${GATEWAY_KEY}\n` });
     const text = "red admin⟦U+202E⟧gnp.exe <script>alert(1)</script> [redacted]";
     expect(await lens.diff(slot)).toMatchObject({ ok: true, value: { files: [{ path: "evil.txt", hunks: [{ lines: [{ kind: "add", text }] }] }] } });
     expect(await lens.file(slot, WorkspacePath.parse("evil.txt"), "work")).toMatchObject({ ok: true, value: { text: `${text}\n` } });
@@ -100,9 +100,9 @@ describe("the Lens", () => {
       throw Object.assign(new Error(`Failed to get connect token: sandbox ${sandboxId} was terminated at 2026-11-30T03:10:16Z`), { statusCode: 409, code: "sandbox_not_running", sandboxStatus: "terminated" });
     });
     expect(await createLens(terminated, { clock, script: () => script }).diff(slot), "the SDK's SandboxEndedError for a swept sandbox, as the P3-5 live check saw it").toMatchObject({ ok: false, refusal: "expired" });
-    const hanging = fakeExec(async (_id, _command, _owner, signal) =>
+    const hanging = fakeExec(async (_id, _command, options) =>
       (async function* () {
-        await new Promise((_, reject) => signal?.addEventListener("abort", () => reject(new Error("aborted"))));
+        await new Promise((_, reject) => options?.signal?.addEventListener("abort", () => reject(new Error("aborted"))));
         yield { type: "exit", exit_code: 0 };
       })(),
     );

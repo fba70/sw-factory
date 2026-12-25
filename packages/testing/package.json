@@ -4,7 +4,11 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./test": "./src/test.ts"
+    "./test": "./src/test.ts",
+    "./local-sandbox": "./src/local-sandbox.ts",
+    "./processes": "./src/processes.ts",
+    "./fake-acp": "./src/fake-acp.ts",
+    "./sandbox": "./src/sandbox.ts"
   },
   "dependencies": {
     "pg": "8.23.1",

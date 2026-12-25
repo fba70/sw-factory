@@ -8,9 +8,8 @@ import { spawnSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { rows } from "./db";
-import { needsPipeline, REPO_ROOT, runDir } from "./run";
+import { REPO_ROOT, runDir } from "./run";
 
-needsPipeline("seed");
 const named = process.argv.slice(2);
 const failed: string[] = [];
 const checks = named.length > 0 ? named : ["repositories", "new-job", "jobs-list", "takeover", "spend-page"];

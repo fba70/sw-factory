@@ -1,4 +1,4 @@
-import { controlIdOf, SandboxGroupId, type SandboxId, ScreenshotName, TurnId } from "@factory/core";
+import { controlIdOf, type SandboxId, ScreenshotName, TurnId } from "@factory/core";
 import { parseLine } from "@factory/events";
 import { type SandboxApi, SandboxClient } from "@factory/sandbox";
 import { FAKE_ACP_AGENT, LocalSandboxApi, RUN_TS, runSync } from "@factory/testing";
@@ -32,14 +32,14 @@ beforeAll(async () => {
   mkdirSync(`${api.root}/workspace/demo`, { recursive: true });
   const env = { FACTORY_AGENT_COMMAND: JSON.stringify([...RUN_TS, FAKE_ACP_AGENT, `${FIXTURE}.acp.jsonl`]), FACTORY_AGENT_USER: "", FACTORY_WORKSPACE_ROOT: `${api.root}/workspace` };
   sandboxes = new SandboxClient(api as unknown as SandboxApi, { pollMs: 10 });
-  sandboxId = (await sandboxes.create({ name: "host-test", groupId: SandboxGroupId.parse("sbg-local000000000000000"), source: { kind: "base-image" }, networkPolicy: { type: "allow-all" }, env })).id;
+  sandboxId = (await sandboxes.create({ name: "host-test", source: { kind: "image" }, networkPolicy: { type: "allow-all" }, env })).id;
   host = driverHost(sandboxes, sandboxId, { bundle, root });
   await host.install();
 });
 afterAll(() => api.dispose());
 
 const newTurn = () => TurnId.parse(`turn_host_${n++}`);
-const fields = (turn: TurnId, over: Partial<TurnInputFields> = {}): TurnInputFields => ({ turn_id: turn, input_id: turn, prompt: "Create hello.txt", resume: null, cwd: "/workspace/demo", model: null, harness: "claude", auth: { kind: "proxy", base_url: "https://factory.test/api/llm", token: `sft1.dHVybg.${"A".repeat(43)}` }, ...over });
+const fields = (turn: TurnId, over: Partial<TurnInputFields> = {}): TurnInputFields => ({ turn_id: turn, input_id: turn, prompt: "Create hello.txt", resume: null, cwd: "/workspace/demo", model: null, harness: "claude", auth: { kind: "gateway" }, ...over });
 
 describe("DriverHost", () => {
   test("install is content-addressed: a second install uploads nothing", async () => {
@@ -53,7 +53,7 @@ describe("DriverHost", () => {
     const turn = newTurn();
     api.dropNextExecs(1);
     await expect(host.start(turn)).rejects.toThrow("socket hang up");
-    const doomed = (await sandboxes.create({ name: "host-gone", groupId: SandboxGroupId.parse("sbg-local000000000000000"), source: { kind: "base-image" }, networkPolicy: { type: "allow-all" } })).id;
+    const doomed = (await sandboxes.create({ name: "host-gone", source: { kind: "image" }, networkPolicy: { type: "allow-all" } })).id;
     await api.terminate(doomed);
     expect(await driverHost(sandboxes, doomed, { bundle, root }).start(turn)).toEqual({ kind: "gone" });
   });
@@ -109,7 +109,7 @@ describe("DriverHost", () => {
 
   test("a steer into the recorded turn: the real driver cancels, prompts the steer in the same session, and the turn ends finished, seq 1..N once each", async () => {
     const env = { FACTORY_AGENT_COMMAND: JSON.stringify(["env", "FAKE_ACP_DELAY_MS=50", ...RUN_TS, FAKE_ACP_AGENT, `${FIXTURE}.acp.jsonl`]), FACTORY_AGENT_USER: "", FACTORY_WORKSPACE_ROOT: `${api.root}/workspace` };
-    const slow = (await sandboxes.create({ name: "host-steer", groupId: SandboxGroupId.parse("sbg-local000000000000000"), source: { kind: "base-image" }, networkPolicy: { type: "allow-all" }, env })).id;
+    const slow = (await sandboxes.create({ name: "host-steer", source: { kind: "image" }, networkPolicy: { type: "allow-all" }, env })).id;
     const steerHost = driverHost(sandboxes, slow, { bundle, root, record: true });
     const turn = newTurn();
     await steerHost.putInput(turn, fields(turn));
@@ -170,7 +170,7 @@ describe("DriverHost", () => {
     api.dropNextExecs(1);
     expect((await host.follow(turn, 0, () => {})).kind).toBe("dropped");
     const other = new SandboxClient(api as unknown as SandboxApi, { pollMs: 10 });
-    const doomed = (await other.create({ name: "doomed", groupId: SandboxGroupId.parse("sbg-local000000000000000"), source: { kind: "base-image" }, networkPolicy: { type: "allow-all" } })).id;
+    const doomed = (await other.create({ name: "doomed", source: { kind: "image" }, networkPolicy: { type: "allow-all" } })).id;
     await other.terminate(doomed);
     expect(await driverHost(other, doomed, { bundle, root }).follow(turn, 0, () => {})).toEqual({ kind: "gone" });
   });

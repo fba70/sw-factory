@@ -46,5 +46,5 @@ async function gate(request: NextRequest, pass: (rewrite?: string) => NextRespon
   return admission.kind === "admitted" ? pass() : denied(request.nextUrl, admission);
 }
 
-/** `/api/llm` is the sandbox's model proxy: it authenticates by turn token, and the gate must not buffer its bodies. */
-export const config = { matcher: ["/((?!_next/static|_next/image|favicon.ico|api/llm/).*)"] };
+/** The timer, the operator and the Workflow SDK sign their calls in their own way, so the session gate does not run for them. The SDK's webhook path stays behind the gate: the factory makes no webhooks. */
+export const config = { matcher: ["/((?!_next/static|_next/image|favicon.ico|api/cron/|api/ops/|\\.well-known/workflow/v1/flow$).*)"] };

@@ -4,29 +4,16 @@ import type { ConnectionMethod, ProviderId } from "./harness";
 import { errorText } from "./network-error";
 import type { Source } from "./ids";
 import { RECONCILE_CADENCE } from "./reconcile-gate";
-import type { BaseSnapshotPhase } from "./setup";
 import type { WarmSnapshotState } from "./snapshot-build";
 import { SWEEP_REASONS } from "./sweep";
 
-export const HEALTH = { tickStaleMs: 3 * 60_000, tickDeadMs: 15 * 60_000, sweepStaleMs: 25 * 60_000, sandboxWarnShare: 0.8, stepMessageChars: 200 } as const;
+export const HEALTH = { tickStaleMs: 3 * 60_000, tickDeadMs: 15 * 60_000, sweepStaleMs: 25 * 60_000, stepMessageChars: 200 } as const;
 
 export const HEARTBEAT_NAMES = ["reconcile", "sweep", "cron"] as const;
 export type HeartbeatName = (typeof HEARTBEAT_NAMES)[number];
 
-export const GroupLimit = z.union([z.number().int().positive(), z.literal("none"), z.literal("unreadable")]);
-export type GroupLimit = z.infer<typeof GroupLimit>;
-
-export const SweepGroup = z.discriminatedUnion("state", [
-  z.object({ state: z.literal("counted"), inGroup: z.number().int().nonnegative(), limit: GroupLimit }),
-  z.object({ state: z.literal("not_listed") }),
-  z.object({ state: z.literal("list_failed") }),
-  z.object({ state: z.literal("invalid_id") }),
-]);
-export type SweepGroup = z.infer<typeof SweepGroup>;
-
 export const SweepReading = z.object({
   listed: z.number().int().nonnegative(),
-  group: SweepGroup,
   swept: z.partialRecord(z.enum(SWEEP_REASONS), z.number().int().positive()),
 });
 export type SweepReading = z.infer<typeof SweepReading>;
@@ -99,12 +86,13 @@ export interface HealthReadings {
   sources: readonly SourceReading[];
   hook: HookReading;
   connections: readonly ConnectionReading[];
-  serverKey: boolean;
+  gatewayKey: boolean;
   tick: { at: Date; steps: readonly TickStep[] } | null;
   /** The cron's last minute, which starts reconcile only when something is due. Null before the cron recorded one. */
   cron: { at: Date } | null;
   sweep: { at: Date; reading: SweepReading } | null;
-  base: BaseSnapshotPhase;
+  /** The image job sandboxes start from; null when the deployment names none. */
+  image: string | null;
   warm: readonly WarmReading[];
 }
 
@@ -152,39 +140,24 @@ function sources(r: HealthReadings): SectionHealth {
 }
 
 function connections(r: HealthReadings): SectionHealth {
-  return sectionOf([r.connections.length === 0 && !r.serverKey ? error("No harness is connected and Claude has no server key, so no job can run.") : null]);
-}
-
-const GROUP: Record<Exclude<SweepGroup["state"], "counted">, Finding> = {
-  not_listed: warn("The factory's sandbox group is not in the sandbox workspace, so its limit is unknown. Check the sandbox group in the deployment's environment."),
-  list_failed: warn("The sandbox group list could not be read, so the group's count and limit are unknown."),
-  invalid_id: error("The configured sandbox group is not a sandbox group id, so no sandbox can start. Fix it in the deployment's environment."),
-};
-
-function groupFinding(group: SweepGroup): Finding | null {
-  if (group.state !== "counted") return GROUP[group.state];
-  const { inGroup, limit } = group;
-  if (limit === "none") return null;
-  if (limit === "unreadable") return warn("The group has a limit that the factory cannot read, so the count is not judged against it.");
-  if (inGroup >= limit) return error(`${inGroup} live sandboxes fill the group's limit of ${limit}, so new turns wait.`);
-  return inGroup >= Math.ceil(limit * HEALTH.sandboxWarnShare) ? warn(`${inGroup} of the group's ${limit} sandboxes are live.`) : null;
+  return sectionOf([r.connections.length === 0 && !r.gatewayKey ? error("No harness is connected and AI_GATEWAY_API_KEY is not set, so no job can run.") : null]);
 }
 
 function sandboxes(r: HealthReadings, now: Date): SectionHealth {
   if (!r.sweep) return sectionOf([warn("No sweep has recorded a sandbox count yet.")]);
   const age = now.getTime() - r.sweep.at.getTime();
-  return sectionOf([groupFinding(r.sweep.reading.group), age > HEALTH.sweepStaleMs ? warn(`The count is ${minutes(age)} old, so it may be out of date.`) : null]);
+  return sectionOf([age > HEALTH.sweepStaleMs ? warn(`The count is ${minutes(age)} old, so it may be out of date.`) : null]);
 }
 
 /** `restMs` is how long reconcile may rest between ticks while the cron finds nothing due. */
 function tickFinding(tickAge: number, restMs: number): Finding | null {
-  if (tickAge - restMs > HEALTH.tickDeadMs) return error(`Reconcile has not ticked for ${minutes(tickAge)}. Check the factory-reconcile cron job.`);
+  if (tickAge - restMs > HEALTH.tickDeadMs) return error(`Reconcile has not ticked for ${minutes(tickAge)}. Check the /api/cron/tick cron job in the deployment.`);
   return tickAge - restMs > HEALTH.tickStaleMs ? warn(`The last tick was ${minutes(tickAge)} ago.`) : null;
 }
 
 function cronFinding(cronAge: number): Finding | null {
-  if (cronAge > HEALTH.tickDeadMs) return error(`The factory-reconcile cron job has not run for ${minutes(cronAge)}. Check it in the deployment.`);
-  return cronAge > HEALTH.tickStaleMs ? warn(`The factory-reconcile cron job last ran ${minutes(cronAge)} ago.`) : null;
+  if (cronAge > HEALTH.tickDeadMs) return error(`The /api/cron/tick cron job has not run for ${minutes(cronAge)}. Check it in the deployment.`);
+  return cronAge > HEALTH.tickStaleMs ? warn(`The /api/cron/tick cron job last ran ${minutes(cronAge)} ago.`) : null;
 }
 
 function stepFinding(step: TickStep): Finding | null {
@@ -195,7 +168,7 @@ function stepFinding(step: TickStep): Finding | null {
 }
 
 function reconcile(r: HealthReadings, now: Date): SectionHealth {
-  if (!r.tick) return sectionOf([error("Reconcile has never recorded a tick. Check the factory-reconcile cron job.")]);
+  if (!r.tick) return sectionOf([error("Reconcile has never recorded a tick. Check the /api/cron/tick cron job in the deployment.")]);
   const { at, steps } = r.tick;
   const tickAge = now.getTime() - at.getTime();
   const sweepAge = r.sweep ? now.getTime() - r.sweep.at.getTime() : null;
@@ -207,17 +180,9 @@ function reconcile(r: HealthReadings, now: Date): SectionHealth {
   ]);
 }
 
-const BASE: Record<BaseSnapshotPhase, Finding | null> = {
-  ready: null,
-  building: warn("The base snapshot is building. Jobs wait for it."),
-  not_started: warn("No base snapshot is built yet. Jobs wait for it."),
-  failed: error("The last base snapshot build failed. Reconcile tries again."),
-  exhausted: error("Three base snapshot builds failed in a row. Read the error below and click Build again."),
-};
-
 function snapshots(r: HealthReadings): SectionHealth {
   const failedWarm = r.warm.filter((repo) => !repo.ready && repo.newest === "failed").map((repo) => repo.repo);
-  return sectionOf([BASE[r.base], failedWarm.length > 0 ? warn(`The warm snapshot build failed for ${failedWarm.join(", ")}. Jobs there start from the base.`) : null]);
+  return sectionOf([r.image === null ? error("FACTORY_SANDBOX_IMAGE is not set, so no sandbox can start. Set it in the deployment to the agent image.") : null, failedWarm.length > 0 ? warn(`The warm snapshot build failed for ${failedWarm.join(", ")}. Jobs there start from the agent image.`) : null]);
 }
 
 export function healthOf(readings: HealthReadings, now: Date): Health {

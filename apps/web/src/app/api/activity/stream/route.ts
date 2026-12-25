@@ -5,6 +5,7 @@ import { db, hub } from "../../../../services";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 800;
 
 export function GET(request: Request): Promise<Response> {
   return streamActivity(request, {

@@ -116,6 +116,7 @@ export function createAuth(config: AuthConfig, database: Db, { sendMail, later }
       const refusal = await refusalOf(email);
       if (refusal) return log("warn", "no sign-in code sent", { reason: refusal.reason, email });
       await sendMail(codeMail(email, code, CODE_LIFETIME_S / 60));
+      log("info", "sign-in code handed to the mail service", { email });
     } catch (error) {
       log("error", "a sign-in code could not be sent", { error: error instanceof Error ? error.message : String(error) });
     }

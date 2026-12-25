@@ -27,8 +27,6 @@ const spent = new Set<string>();
 
 type Connected = Partial<Record<ProviderId, ConnectionMethod>>;
 
-const usable = (harness: HarnessId, connected: Connected) => turnCredentialSource(harness, connected[harness] ?? null, null) !== null;
-
 const FOCUS_KEYS = new Set(["/", "c"]);
 
 const easeOut = [0.23, 1, 0.32, 1] as const;
@@ -56,13 +54,14 @@ const pill = "cursor-pointer outline-none transition-[background-color,border-co
 const IME_CONFIRM_MS = 100;
 
 /** `configure` is whether this person may change settings, so the composer links to the repo and harness pages. `notice` sits under the greeting. */
-export function NewJobForm({ submissionId: rendered, email, repos, connected, preset: workspace, configure = false, notice }: { submissionId: string; email: string; repos: readonly RepoOption[]; connected: Connected; preset: JobHarness; configure?: boolean; notice?: ReactNode }) {
+export function NewJobForm({ submissionId: rendered, email, repos, connected, gatewayReady, preset: workspace, configure = false, notice }: { submissionId: string; email: string; repos: readonly RepoOption[]; connected: Connected; gatewayReady: boolean; preset: JobHarness; configure?: boolean; notice?: ReactNode }) {
   const reduce = useReducedMotion();
   const [submissionId, setSubmissionId] = useState(() => (spent.has(rendered) ? crypto.randomUUID() : rendered));
+  const usable = (id: HarnessId) => turnCredentialSource(id, connected[id] ?? null, null, gatewayReady) !== null;
   const presetOf = (fullName: string): JobHarness => {
     const chosen = repos.find((option) => option.fullName === fullName)?.preset ?? workspace;
-    if (usable(chosen.harness, connected)) return chosen;
-    return { harness: HARNESS_IDS.find((id) => usable(id, connected)) ?? chosen.harness, model: null };
+    if (usable(chosen.harness)) return chosen;
+    return { harness: HARNESS_IDS.find((id) => usable(id)) ?? chosen.harness, model: null };
   };
   const [repo, setRepo] = useState(repos.length === 1 ? (repos[0]?.fullName ?? "") : "");
   const preset = presetOf(repo);
@@ -86,7 +85,7 @@ export function NewJobForm({ submissionId: rendered, email, repos, connected, pr
   const form = useRef<HTMLFormElement>(null);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const starter = useRef<{ timer: ReturnType<typeof setInterval>; text: string } | null>(null);
-  const unconnected = HARNESS_IDS.filter((id) => !usable(id, connected)).map((id) => HARNESSES[id].label);
+  const unconnected = HARNESS_IDS.filter((id) => !usable(id)).map((id) => HARNESSES[id].label);
 
   useEffect(() => {
     const restored = (event: PageTransitionEvent) => {
@@ -272,7 +271,7 @@ export function NewJobForm({ submissionId: rendered, email, repos, connected, pr
               </SelectTrigger>
               <SelectPopup align="start" alignItemWithTrigger={false}>
                 {HARNESS_IDS.map((id) => {
-                  const ready = usable(id, connected);
+                  const ready = usable(id);
                   return (
                     <SelectGroup key={id}>
                       <SelectGroupLabel className="flex items-center gap-1.5 px-2 py-1.5 font-medium text-muted-foreground text-xs">

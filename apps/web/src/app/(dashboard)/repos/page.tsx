@@ -1,5 +1,6 @@
-import { AUTONOMY_LABEL, HARNESS_IDS, type HarnessId, jobPath, turnCredentialSource, type WarmSnapshotState, missingEnv, type OnboardingJobView, onboardingStateOf, type Recipe, RECIPE_PATH, type RepoFullName, SECRET_MIN_LENGTH } from "@factory/core";
-import { listConnections, newestOnboardingJobs, listRepoPolicies, listRepoRecipes, listRepoSecrets, newestBaseSnapshotOverview, type RepoRecipe, type RepoRow, type RepoSecretInfo, type WarmSnapshotOverview, warmSnapshotOverviews } from "@factory/db";
+import { AUTONOMY_LABEL, HARNESS_IDS, type HarnessId, gatewayKeyOf, jobPath, turnCredentialSource, type WarmSnapshotState, missingEnv, type OnboardingJobView, onboardingStateOf, type Recipe, RECIPE_PATH, type RepoFullName, SECRET_MIN_LENGTH } from "@factory/core";
+import { listConnections, newestOnboardingJobs, listRepoPolicies, listRepoRecipes, listRepoSecrets, type RepoRecipe, type RepoRow, type RepoSecretInfo, type WarmSnapshotOverview, warmSnapshotOverviews } from "@factory/db";
+import { configuredAgentImage } from "@factory/sandbox/image";
 import type { ReachableRepo } from "@factory/github";
 import { PlugIcon } from "lucide-react";
 import Link from "next/link";
@@ -35,18 +36,17 @@ export default async function RepositoriesPage({ searchParams }: { searchParams:
   await requireCan("change_settings");
   const { result, repo, after, since } = await searchParams;
   const notice = noticeOf(result, repo);
-  const warmOnCurrentBase = async () => warmSnapshotOverviews(db().db, (await newestBaseSnapshotOverview(db().db))?.newest ?? null);
   const [registered, recipes, secrets, warm, reach, onboarding, connections] = await Promise.all([
     listRepoPolicies(db().db),
     listRepoRecipes(db().db),
     listRepoSecrets(db().db),
-    warmOnCurrentBase(),
+    warmSnapshotOverviews(db().db, configuredAgentImage(process.env)?.hash ?? null),
     reachableRepos(),
     newestOnboardingJobs(db().db),
     listConnections(db().db),
   ]);
   const methods = Object.fromEntries(connections.map((row) => [row.provider, row.method]));
-  const connected = HARNESS_IDS.filter((id) => turnCredentialSource(id, methods[id] ?? null, null) !== null);
+  const connected = HARNESS_IDS.filter((id) => turnCredentialSource(id, methods[id] ?? null, null, gatewayKeyOf(process.env) !== null) !== null);
   const actedOn = listOf(repo);
   // A notice about one registered repository shows in its card, where the owner clicked; any other at the top.
   const inCard = notice !== null && registered.some((row) => actedOn.includes(row.fullName));
@@ -429,11 +429,11 @@ function Onboarding({ repo, read, job }: { repo: RepoFullName; read: RepoRecipe 
   );
 }
 
-const ON_BASE = "Jobs start from the base snapshot.";
+const ON_IMAGE = "Jobs start from the agent image.";
 
 /**
  * The repo's newest warm snapshot build and, when that is not the one jobs use, the ready one they do. A ready snapshot
- * built on an older base is shown as stale, since jobs never start from it. Jobs run setup either way, so a warm snapshot
+ * built on an older image is shown as stale, since jobs never start from it. Jobs run setup either way, so a warm snapshot
  * only makes setup faster.
  */
 function WarmState({ repo, hasRecipe, invalid, overview }: { repo: RepoFullName; hasRecipe: boolean; invalid: boolean; overview: WarmSnapshotOverview | null }) {
@@ -447,12 +447,12 @@ function WarmState({ repo, hasRecipe, invalid, overview }: { repo: RepoFullName;
   ) : null;
   const staleLine = stale ? (
     <>
-      Key <span className="font-mono">{shortHash(stale.warmKey)}</span> was built on an older base, so jobs start from the base snapshot until a rebuild finishes.
+      Key <span className="font-mono">{shortHash(stale.warmKey)}</span> was built on an older image, so jobs start from the agent image until a rebuild finishes.
     </>
   ) : null;
-  const inUse = readyLine ?? staleLine ?? ON_BASE;
+  const inUse = readyLine ?? staleLine ?? ON_IMAGE;
   const state = overview?.state ?? "none";
-  let line: ReactNode = hasRecipe ? `No warm snapshot yet. ${ON_BASE}` : invalid ? `The recipe is invalid, so no warm snapshot. ${ON_BASE}` : `No recipe, so no warm snapshot. ${ON_BASE}`;
+  let line: ReactNode = hasRecipe ? `No warm snapshot yet. ${ON_IMAGE}` : invalid ? `The recipe is invalid, so no warm snapshot. ${ON_IMAGE}` : `No recipe, so no warm snapshot. ${ON_IMAGE}`;
   if (newest?.status === "building") {
     line = (
       <>

@@ -1,6 +1,6 @@
 # Home
 
-`/` is one centered composition for starting a job, adapted from devl's `assistant-start` screen: an animated orb, a greeting, the prompt box, the repository tray under it, and four starting points as pills. The composer submits the job ([New job](./new-job.md)). The header band holds one link to the Inbox. Home has no stats, no lists and no board. While a required setup step is left, the owner sees one quiet line under the greeting; the full progress lives in the sidebar card ([Setup checklist](./setup.md)), the base snapshot status on `/health` ([Base snapshot](./base-snapshot.md)), and the counts on `/spend` and `/jobs`.
+`/` is one centered composition for starting a job, adapted from devl's `assistant-start` screen: an animated orb, a greeting, the prompt box, the repository tray under it, and four starting points as pills. The composer submits the job ([New job](./new-job.md)). The header band holds one link to the Inbox. Home has no stats, no lists and no board. While a required setup step is left, the owner sees one quiet line under the greeting; the full progress lives in the sidebar card ([Setup checklist](./setup.md)), the factory's state on `/health` ([Health](./health.md)), and the counts on `/spend` and `/jobs`.
 
 ## Sub-features
 
@@ -15,7 +15,7 @@
 
 ## How to get to it (user POV)
 
-- Open `/`, or choose `Home` or the `Marshal Factory` link in the sidebar.
+- Open `/`, or choose `Home` or the `SW FACTORY` link in the sidebar.
 - Choose `New job` in the command palette (⌘K). It opens `/` and focuses `Task`.
 
 ## Driving it with Playwright

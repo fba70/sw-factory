@@ -2,9 +2,6 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { jobText, rebuildCheck, rows } from "../scripts/db";
 import { openDashboard } from "../scripts/drive";
-import { needsPipeline } from "../scripts/run";
-
-needsPipeline("spend");
 
 const TURN_BUDGET_MS = 600_000;
 const task = `verify spend ${new Date().toISOString()}`;

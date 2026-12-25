@@ -74,6 +74,7 @@ export function onboardingTask(repo: RepoFullName): string {
     "   - runtimes: optional. node, bun or python, each pinned as a version number such as 22 or 3.12.",
     "   - system: optional. apt package names the setup needs.",
     "   - setup: required. Shell commands that install dependencies, in order. An empty list is allowed.",
+    "   - start: optional. Shell commands run before each turn, for what the agent needs running, such as a dev server. They may keep running, and get no secrets.",
     `   - checks: required. Each of ${CHECKS.join(", ")} is optional and is one shell command. Name only checks that pass on main.`,
     "   - env: optional. Environment variables setup or checks need, as { name, purpose, required }. Never write a value, and never read or write .env files: the owner saves values on the dashboard.",
     "   - hosts: optional. Extra lowercase domains setup or checks must reach, such as a private registry. No scheme, port, wildcard or IP address.",

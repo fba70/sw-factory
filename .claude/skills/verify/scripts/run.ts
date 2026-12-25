@@ -18,15 +18,6 @@ export function runDir(): string {
 export const runEnv = (dir = runDir()): Record<string, string> =>
   Object.fromEntries([...readFileSync(join(dir, "env"), "utf8").matchAll(/^([A-Z0-9_]+)=(.*)$/gm)].map((m) => [m[1]!, m[2]!]));
 
-/** Ends a check that needs a turn or a task to run, until step 4 of docs/analysis/render-to-vercel-neon.md brings a local pipeline. */
-export function needsPipeline(check: string): void {
-  if (pipelineRuns()) return;
-  console.error(`${check}: not run. It needs the pipeline, and this run has none until step 4 of the move to Vercel (docs/analysis/render-to-vercel-neon.md).`);
-  process.exit(2);
-}
-
-export const pipelineRuns = (): boolean => runEnv().VERIFY_PIPELINE === "on";
-
 export function alive(pid: number): boolean {
   try {
     process.kill(pid, 0);
@@ -39,6 +30,14 @@ export function alive(pid: number): boolean {
 export function pidOf(dir: string, name: string): number | null {
   const file = join(dir, `${name}.pid`);
   return existsSync(file) ? Number(readFileSync(file, "utf8")) : null;
+}
+
+/** Stops the run's one-minute timer while a check writes its own readings, and starts it again at the end. */
+export function withoutTimer(): () => void {
+  const pid = pidOf(runDir(), "timer");
+  if (pid === null || !alive(pid)) return () => {};
+  process.kill(pid, "SIGSTOP");
+  return () => void process.kill(pid, "SIGCONT");
 }
 
 /** Answers on one loopback port with web Responses, as a fake of an outside service. */

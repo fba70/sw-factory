@@ -23,8 +23,6 @@
 
 ## Driving it with Playwright
 
-This recipe needs the pipeline, so it waits for step 4 of the move to Vercel ([SKILL.md](../SKILL.md)).
-
 Preconditions:
 
 - Baseline from the README.

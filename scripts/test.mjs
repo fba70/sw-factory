@@ -24,11 +24,17 @@ if (!env.TEST_DATABASE_URL && !skipDatabase && existsSync(`${root}/.env.local`))
 }
 
 const node = ["--import", "tsx", "--import", "./tests/load-markdown.mjs", "--import", "./tests/hermetic-git.ts", "--experimental-test-module-mocks", "--disable-warning=ExperimentalWarning", "--test", "--test-force-exit"];
+/** Node reads each path as a glob and says nothing about one that matches no file, so each pattern is proved first. */
+const asPattern = (file) => {
+  const pattern = file.replace(/[[*?{]/g, "[$&]");
+  if (globSync(pattern, { cwd: root }).join() !== file) throw new Error(`the test runner cannot name ${file}`);
+  return pattern;
+};
 /** Runs one group and prints its output when it ends, so groups that run together do not mix their lines. */
 const run = (name, group, concurrency) =>
   new Promise((resolve) => {
     if (group.length === 0) return resolve(0);
-    const paths = group.map((file) => file.replace(/[[\]*?{}()!]/g, "\\$&"));
+    const paths = group.map(asPattern);
     const child = spawn(process.execPath, [...node, `--test-concurrency=${concurrency}`, ...flags, ...paths], { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });
     const output = [];
     child.stdout.on("data", (chunk) => output.push(chunk));

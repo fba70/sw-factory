@@ -1,3 +1,4 @@
+import { gatewayKeyOf } from "@factory/core";
 import { listConnections, loadSettingsRevision } from "@factory/db";
 import { SettingsHeader } from "@/components/kit/settings";
 import { settingsSection } from "@/components/settings/sections";
@@ -17,7 +18,7 @@ export default async function GeneralSettingsPage() {
   return (
     <>
       <SettingsHeader title={label} description={description} />
-      <SettingsForm settings={settings} revision={revision} connected={Object.fromEntries(connections.map((row) => [row.provider, row.method]))} />
+      <SettingsForm settings={settings} revision={revision} connected={Object.fromEntries(connections.map((row) => [row.provider, row.method]))} gatewayReady={gatewayKeyOf(process.env) !== null} />
     </>
   );
 }

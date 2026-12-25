@@ -122,7 +122,7 @@ export async function loadPrHandoff(db: Db, input: { job: JobId; attempt: Attemp
     mode,
     text: {
       title: clip(oneLine(request?.payload.title ?? "") || oneLine(job.title), PR_TITLE_MAX),
-      body: clip(request?.payload.body.trim() || `Opened by Marshal Factory for ${job.key}, turn ${n}.`, PR_BODY_MAX),
+      body: clip(request?.payload.body.trim() || `Opened by SW FACTORY for ${job.key}, turn ${n}.`, PR_BODY_MAX),
     },
     claimedScreenshots: request?.payload.screenshots?.length ? { claims: request.payload.screenshots, requestedAt: request.at } : null,
     bases,

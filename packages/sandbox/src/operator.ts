@@ -1,53 +1,64 @@
-import { Render } from "@renderinc/sdk";
+import type { RunStatus } from "@factory/core";
+import { setTimeout as sleep } from "node:timers/promises";
 import { z } from "zod";
 import type { SandboxClient } from "./client";
-import { connectPlatform, type PlatformEnv } from "./platform";
-import { workflowSlug } from "./workflows";
+import { connectPlatform, lazily, type PlatformEnv } from "./platform";
 
 /** The task runs an operator reads and cancels by id. */
 export interface RunControl {
-  cancelTaskRun(runId: string): Promise<void>;
-  getTaskRun(runId: string): Promise<{ attempts: readonly unknown[]; status: string }>;
+  cancelTaskRun(runId: string): Promise<"canceled" | "over" | "not_found">;
+  getTaskRun(runId: string): Promise<TaskRunView>;
 }
 
-export interface LocalOperator {
+export interface TaskRunView {
+  status: RunStatus;
+  value?: unknown;
+  error?: string | undefined;
+}
+
+/** What the acceptance kit does to a factory, deployed or local, beyond what the factory does itself. */
+export interface Operator {
   /** Starts a task and waits for its result. */
-  runTask(task: string, args: unknown[]): Promise<{ status: string; results?: unknown; error?: string }>;
+  runTask(task: string, args: unknown[], key?: string): Promise<TaskRunView>;
   runs: RunControl;
-}
-
-/** What the acceptance kit does to a deployed factory, beyond what the factory does itself. */
-export interface Operator extends LocalOperator {
   sandboxes(): Promise<SandboxClient>;
-  restartWeb(): Promise<void>;
 }
 
-const Services = z.array(z.object({ service: z.object({ id: z.string(), name: z.string() }) }));
+const Started = z.object({ runId: z.string() });
+const View = z.object({ status: z.enum(["pending", "running", "succeeded", "failed", "canceled", "unknown"]), value: z.unknown().optional(), error: z.string().optional() });
+const Cancelled = z.object({ result: z.enum(["canceled", "over", "not_found"]) });
+const OVER: ReadonlySet<RunStatus> = new Set(["succeeded", "failed", "canceled"]);
+const CALL_TIMEOUT_MS = 30_000;
 
-export async function restartWebService(apiKey: string, env: PlatformEnv, fetchFn: typeof fetch = fetch): Promise<void> {
-  const headers = { authorization: `Bearer ${apiKey}`, accept: "application/json" };
-  const name = env.FACTORY_WEB_NAME || "factory-web";
-  const query = new URLSearchParams({ name, type: "web_service", limit: "100" });
-  const listed = await fetchFn(`https://api.render.com/v1/services?${query}`, { headers });
-  if (!listed.ok) throw new Error(`GET /v1/services returned ${listed.status}`);
-  const found = Services.parse(await listed.json()).filter((entry) => entry.service.name === name);
-  if (found.length !== 1 || !found[0]) throw new Error(`${found.length} web services are named ${name}; set FACTORY_WEB_NAME to the one to restart`);
-  const { id } = found[0].service;
-  const restarted = await fetchFn(`https://api.render.com/v1/services/${id}/restart`, { method: "POST", headers });
-  if (!restarted.ok) throw new Error(`POST /v1/services/${id}/restart returned ${restarted.status}`);
-}
+/** Talks to the factory's ops route. The sandboxes connect on their own, at the first call. */
+export function connectOperator(env: PlatformEnv, who: string, { fetchFn = fetch, pollMs = 3_000 }: { fetchFn?: typeof fetch; pollMs?: number } = {}): Operator {
+  const missing = ["FACTORY_URL", "FACTORY_OPS_SECRET"].filter((name) => !env[name]);
+  if (missing.length > 0) throw new Error(`${who} needs ${missing.join(", ")} in its environment`);
+  const route = new URL("/api/ops/tasks", env.FACTORY_URL);
+  const headers = { authorization: `Bearer ${env.FACTORY_OPS_SECRET}`, "content-type": "application/json" };
 
-const operatorOf = (runs: Render["workflows"], slug: string): LocalOperator => ({ runs, runTask: (task, args) => runs.runTask(`${slug}/${task}`, args) });
+  async function call<T>(method: "GET" | "POST" | "DELETE", answer: z.ZodType<T>, { run, body }: { run?: string; body?: unknown }): Promise<T> {
+    const url = new URL(route);
+    if (run !== undefined) url.searchParams.set("run", run);
+    const response = await fetchFn(url.href, { method, headers, signal: AbortSignal.timeout(CALL_TIMEOUT_MS), ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+    if (!response.ok) throw Object.assign(new Error(`${method} ${url.pathname} returned ${response.status}: ${(await response.text()).slice(0, 500)}`), { statusCode: response.status });
+    return answer.parse(await response.json());
+  }
 
-export async function connectOperator(env: PlatformEnv, who: string): Promise<Operator> {
-  const { sandboxes } = connectPlatform(env, who);
-  const apiKey = env.RENDER_API_KEY as string;
-  const { workflows } = new Render({ token: apiKey, useLocalDev: false });
-  return { ...operatorOf(workflows, await workflowSlug(apiKey, env)), sandboxes, restartWeb: () => restartWebService(apiKey, env) };
-}
-
-export function connectLocalOperator(env: PlatformEnv, who: string): LocalOperator {
-  const localDevUrl = env.RENDER_LOCAL_DEV_URL;
-  if (!localDevUrl) throw new Error(`${who} needs RENDER_LOCAL_DEV_URL; load .verify/current/env`);
-  return operatorOf(new Render({ token: "local-dev", useLocalDev: true, localDevUrl }).workflows, "local");
+  const runs: RunControl = {
+    cancelTaskRun: async (runId) => (await call("DELETE", Cancelled, { run: runId })).result,
+    getTaskRun: (runId) => call("GET", View, { run: runId }),
+  };
+  return {
+    runs,
+    async runTask(task, args, key) {
+      const { runId } = await call("POST", Started, { body: { task, args, ...(key === undefined ? {} : { key }) } });
+      for (;;) {
+        const run = await runs.getTaskRun(runId);
+        if (OVER.has(run.status)) return run;
+        await sleep(pollMs);
+      }
+    },
+    sandboxes: lazily(async () => connectPlatform(env, who).sandboxes()),
+  };
 }

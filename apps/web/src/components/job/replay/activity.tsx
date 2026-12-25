@@ -429,7 +429,7 @@ function DriverChange({ entry, item }: { entry: Entry; item: Of<"driver"> }) {
 }
 
 /** How a turn's start names the model key it billed, in words, not as the header's short label. */
-const CREDENTIAL_USE: Record<CredentialSource, string> = { subscription: "using a Claude subscription", api_key: "using your API key", proxy: "using the factory's model key" };
+const CREDENTIAL_USE: Record<CredentialSource, string> = { subscription: "using a saved subscription", api_key: "using your API key", gateway: "on AI Gateway" };
 
 const CAUSE_TEXT: Readonly<Record<StoredCause, string>> = {
   report: "reported by the agent",

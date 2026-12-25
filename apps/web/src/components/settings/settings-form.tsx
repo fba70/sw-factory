@@ -34,7 +34,7 @@ const savedValues = (settings: WorkspaceSettings): Values => ({
   computeUsdPerHour: String(settings.computeUsdPerHour),
 });
 
-export function SettingsForm({ settings, revision: loadedRevision, connected }: { settings: WorkspaceSettings; revision: number; connected: Partial<Record<ProviderId, ConnectionMethod>> }) {
+export function SettingsForm({ settings, revision: loadedRevision, connected, gatewayReady }: { settings: WorkspaceSettings; revision: number; connected: Partial<Record<ProviderId, ConnectionMethod>>; gatewayReady: boolean }) {
   const router = useRouter();
   const formRef = useRef<HTMLFormElement>(null);
   const [requestId, setRequestId] = useState(() => crypto.randomUUID());
@@ -67,7 +67,7 @@ export function SettingsForm({ settings, revision: loadedRevision, connected }: 
     revision.current += 1;
     setDraft({ edits: {}, revision: revision.current });
   };
-  const usable = (id: HarnessId) => turnCredentialSource(id, connected[id] ?? null, null) !== null;
+  const usable = (id: HarnessId) => turnCredentialSource(id, connected[id] ?? null, null, gatewayReady) !== null;
   const status = pending
     ? { text: "Saving…", tone: "text-muted-foreground" }
     : result.kind === "error"
@@ -148,7 +148,7 @@ export function SettingsForm({ settings, revision: loadedRevision, connected }: 
           <SettingsRow
             label="Compute rate (USD an hour)"
             htmlFor="computeUsdPerHour"
-            help="What one sandbox costs per hour awake. Every compute estimate uses it, past jobs included. The default is the list price of a 1 CPU / 2 GB sandbox."
+            help="What one sandbox costs per hour awake. Every compute estimate uses it, past jobs included. The default is the list price of a sandbox with 2 CPUs and 4 GB, with both CPUs busy."
           >
             {/* Text, not a number input: a number input shows the browser's decimal comma, while every price here reads with a point. */}
             <div className="flex items-center gap-1.5">

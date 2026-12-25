@@ -1,62 +1,45 @@
-import { SandboxGroupId } from "@factory/core";
-import { afterEach, describe, expect, test } from "@factory/testing/test";
-import { connectDashboardPlatform, connectPlatform, lazily, localTasks } from "./platform";
+import { describe, expect, test } from "@factory/testing/test";
+import { agentImage, configuredAgentImage } from "./image";
+import { connectDashboardPlatform, connectPlatform, lazily } from "./platform";
 
-const realFetch = globalThis.fetch;
-afterEach(() => {
-  globalThis.fetch = realFetch;
-});
-
-const ENV = { RENDER_API_KEY: "rnd_test", RENDER_WORKSPACE_ID: "tea-test", FACTORY_WORKFLOW_SLUG: "wf-test", FACTORY_PUBLIC_URL: "https://factory.test" };
-
-function recordHosts() {
-  const hosts: string[] = [];
-  globalThis.fetch = (async (input: Request | string | URL) => {
-    hosts.push(new URL(input instanceof Request ? input.url : input).host);
-    return Response.json({ id: "trn-1", taskRunId: "trn-1", status: "pending" });
-  }) as typeof fetch;
-  return hosts;
-}
+const IMAGE = { FACTORY_SANDBOX_IMAGE: "factory-agent:test" };
+const TOKEN = { VERCEL_TOKEN: "tok_test", VERCEL_TEAM_ID: "team_test", VERCEL_PROJECT_ID: "prj_test" };
+const ENV = { ...IMAGE, ...TOKEN, BETTER_AUTH_URL: "https://factory.test" };
 
 describe("connectPlatform", () => {
-  test("names everything missing from the environment, the caller's own needs included, and calls nothing", () => {
-    const hosts = recordHosts();
-    expect(() => connectPlatform({}, "the task", ["DATABASE_URL"])).toThrow("the task needs DATABASE_URL, RENDER_API_KEY in its environment");
-    expect(() => connectPlatform({ RENDER_API_KEY: "" }, "the task")).toThrow("the task needs RENDER_API_KEY in its environment");
-    expect(() => connectDashboardPlatform({}, "the dashboard")).toThrow("the dashboard needs RENDER_API_KEY in its environment");
-    connectPlatform(ENV, "the task", ["FACTORY_PUBLIC_URL"]);
-    expect(hosts).toEqual([]);
+  test("names everything missing from the environment, the caller's own needs included", () => {
+    expect(() => connectPlatform({}, "the task", ["DATABASE_URL"])).toThrow(
+      "the task needs DATABASE_URL, FACTORY_SANDBOX_IMAGE, VERCEL_TOKEN, VERCEL_TEAM_ID, VERCEL_PROJECT_ID in its environment",
+    );
+    expect(() => connectPlatform({ ...ENV, FACTORY_SANDBOX_IMAGE: "" }, "the task")).toThrow("the task needs FACTORY_SANDBOX_IMAGE in its environment");
+    expect(() => connectDashboardPlatform({}, "the dashboard")).toThrow("the dashboard needs VERCEL_TOKEN, VERCEL_TEAM_ID, VERCEL_PROJECT_ID in its environment");
   });
 
-  test("resolves the group and the public URL from the environment, and hands out one client", async () => {
-    const platform = connectPlatform({ ...ENV, RENDER_SANDBOX_GROUP_ID: "sbg-test" }, "the task");
-    expect(platform.configuredGroup).toBe(SandboxGroupId.parse("sbg-test"));
-    expect(await platform.groupId()).toBe(SandboxGroupId.parse("sbg-test"));
-    expect(await platform.publicUrl()).toBe("https://factory.test");
-    expect(await platform.sandboxes()).toBe(await platform.sandboxes());
-  });
-
-  test("an unset group is the default one, and an id of another kind is invalid and refused", async () => {
-    for (const unset of [undefined, ""]) expect(connectPlatform({ ...ENV, RENDER_SANDBOX_GROUP_ID: unset }, "the task").configuredGroup).toBe("default");
-    for (const wrong of ["my-group", "sbx-123", "tea-test", "sbg-; rm"]) {
-      const platform = connectPlatform({ ...ENV, RENDER_SANDBOX_GROUP_ID: wrong }, "the task");
-      expect(platform.configuredGroup, wrong).toBe("invalid");
-      await expect(platform.groupId()).rejects.toThrow("is not a sandbox group id");
+  test("a deployment signs in by itself, and an access token needs its team and project", () => {
+    for (const own of [{ VERCEL: "1" }, { VERCEL_OIDC_TOKEN: "oidc" }]) {
+      connectPlatform({ ...IMAGE, ...own }, "the task");
+      connectDashboardPlatform(own, "the dashboard");
+      expect(() => connectPlatform({ ...IMAGE, ...own, VERCEL_TOKEN: "tok_test" }, "the task")).toThrow("the task needs VERCEL_TEAM_ID, VERCEL_PROJECT_ID in its environment");
     }
+  });
+
+  test("hands out one client, the agent image and the public URL", async () => {
+    const platform = connectPlatform(ENV, "the task");
+    expect(await platform.sandboxes()).toBe(await platform.sandboxes());
+    expect(platform.image).toEqual(agentImage(ENV));
+    expect(await platform.publicUrl()).toBe("https://factory.test");
+    await expect(connectPlatform({ ...IMAGE, ...TOKEN }, "the task").publicUrl()).rejects.toThrow("the task needs BETTER_AUTH_URL in its environment");
   });
 });
 
-test("only the dashboard's tasks and localTasks reach the local workflow server, and a deployment never does", async () => {
-  const hostOf = async (start: () => Promise<{ start: (task: "runTurn", args: unknown[], key: string) => Promise<unknown> }>) => {
-    const hosts = recordHosts();
-    await (await start()).start("runTurn", [], "key-1");
-    return hosts;
-  };
-  const local = { ...ENV, FACTORY_LOCAL_DEV: "true" };
-  expect(await hostOf(() => connectDashboardPlatform(local, "x").tasks())).toEqual(["localhost:8120"]);
-  expect(await hostOf(async () => localTasks({}))).toEqual(["localhost:8120"]);
-  expect(await hostOf(() => connectPlatform(local, "x").tasks())).toEqual(["api.render.com"]);
-  for (const deployed of [{ RENDER: "true" }, { VERCEL: "1" }]) expect(await hostOf(() => connectDashboardPlatform({ ...local, ...deployed }, "x").tasks())).toEqual(["api.render.com"]);
+test("the agent image's hash names its reference, and no image is null or an error that names the variable", () => {
+  const first = agentImage(IMAGE);
+  expect(first.image).toBe("factory-agent:test");
+  expect(first.hash).toMatch(/^[0-9a-f]{64}$/);
+  expect(agentImage(IMAGE).hash).toBe(first.hash);
+  expect(agentImage({ FACTORY_SANDBOX_IMAGE: "factory-agent:next" }).hash).not.toBe(first.hash);
+  expect(configuredAgentImage({})).toBeNull();
+  expect(() => agentImage({ FACTORY_SANDBOX_IMAGE: "" })).toThrow("FACTORY_SANDBOX_IMAGE is not set");
 });
 
 test("lazily connects once, and tries again after a failure", async () => {

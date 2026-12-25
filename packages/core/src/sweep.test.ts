@@ -9,7 +9,7 @@ const none: SandboxOwner = { kind: "none" };
 describe("sweepDecision", () => {
   test("a sandbox under 10 minutes old is never swept", () => {
     const owners: SandboxOwner[] = [none, { kind: "attempt", current: false, keepUntil: null }, { kind: "build", building: false }];
-    for (const name of ["fx-0123456789abcdef01234567", "base_0b1f", null])
+    for (const name of ["fx-0123456789abcdef01234567", "warm_0b1f", null])
       for (const owner of owners) expect(sweepDecision({ id: "srv-x", name, createdAt: young }, owner, now), `${name} ${owner.kind}`).toEqual({ sweep: false });
   });
 
@@ -37,12 +37,6 @@ describe("sweepDecision", () => {
     expect(sweepDecision({ id: "srv-x", name, createdAt: young }, stopped, now)).toEqual({ sweep: false });
   });
 
-  test("a base_ sandbox whose row is not building is swept", () => {
-    expect(sweepDecision({ id: "srv-x", name: "base_0b1f", createdAt: old }, { kind: "build", building: false }, now)).toEqual({ sweep: true, reason: "build_settled" });
-    expect(sweepDecision({ id: "srv-x", name: "base_0b1f", createdAt: old }, none, now)).toEqual({ sweep: true, reason: "build_settled" });
-    expect(sweepDecision({ id: "srv-x", name: "base_0b1f", createdAt: old }, { kind: "build", building: true }, now)).toEqual({ sweep: false });
-  });
-
   test("a warm_ builder is kept while its row is building and swept after", () => {
     expect(sweepDecision({ id: "srv-x", name: "warm_0b1f", createdAt: old }, { kind: "build", building: true }, now)).toEqual({ sweep: false });
     expect(sweepDecision({ id: "srv-x", name: "warm_0b1f", createdAt: old }, { kind: "build", building: false }, now)).toEqual({ sweep: true, reason: "build_settled" });
@@ -50,7 +44,7 @@ describe("sweepDecision", () => {
   });
 
   test("a login_ sandbox is kept for 40 minutes and swept after", () => {
-    const name = "login_grok_6f1c2a4e-1b2c-4d5e-8f90-0a1b2c3d4e5f";
+    const name = "login_codex_6f1c2a4e-1b2c-4d5e-8f90-0a1b2c3d4e5f";
     const at = (ms: number) => new Date(now.getTime() - ms);
     expect(sweepDecision({ id: "srv-x", name, createdAt: at(SWEEP.loginKeepMs - 1) }, none, now), "still inside its 40 minutes").toEqual({ sweep: false });
     expect(sweepDecision({ id: "srv-x", name, createdAt: at(SWEEP.loginKeepMs) }, none, now)).toEqual({ sweep: true, reason: "login_over" });

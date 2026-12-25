@@ -5,6 +5,8 @@ import { db, lens, reads } from "../../../../../../services";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+/** A stopped sandbox starts again for the read. */
+export const maxDuration = 120;
 
 export async function GET(request: Request, { params }: { params: Promise<{ id: string; kind: string }> }): Promise<Response> {
   return lensResponse(request, await params, {

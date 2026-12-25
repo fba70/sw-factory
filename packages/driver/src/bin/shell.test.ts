@@ -3,7 +3,7 @@ import { describe, expect, test } from "@factory/testing/test";
 import { mkdtempSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { AUTH_KINDS, DRIVER_PROTOCOL, type TurnInput } from "../protocol";
-import { HARNESS_PROFILES } from "./harness";
+import { GATEWAY_KEY_PLACEHOLDER, HARNESS_PROFILES } from "./harness";
 import { agentEnv, writeCredentials } from "./shell";
 
 const turn = TurnId.parse("turn_shell");
@@ -19,12 +19,11 @@ describe("agentEnv", () => {
     expect(Object.keys(env).filter((name) => name.startsWith("ANTHROPIC_"))).toEqual([]);
   });
 
-  test("a file turn puts no key in env, and each harness's key goes in its own variable", () => {
+  test("a file turn puts no key in env, nor a key's sign-in method", () => {
     const file: TurnInput = { ...base, harness: "codex", auth: { kind: "file", text: LOGIN } };
     expect(Object.values(agentEnv(HARNESS_PROFILES.codex, file, null, "/c"))).not.toContain(KEY);
     expect(agentEnv(HARNESS_PROFILES.codex, file, null, "/c").CODEX_API_KEY).toBeUndefined();
-    expect(agentEnv(HARNESS_PROFILES.cursor, { ...base, harness: "cursor", auth: { kind: "api_key", value: KEY } }, null, "/c")).toMatchObject({ CURSOR_API_KEY: KEY, XDG_CONFIG_HOME: "/c" });
-    expect(agentEnv(HARNESS_PROFILES.grok, { ...base, harness: "grok", auth: { kind: "api_key", value: KEY } }, null, "/c")).toMatchObject({ XAI_API_KEY: KEY, GROK_AUTH_PATH: "/c/auth.json" });
+    expect(agentEnv(HARNESS_PROFILES.codex, file, null, "/c").DEFAULT_AUTH_REQUEST).toBeUndefined();
   });
 
   test("every harness gets the base image's headless browser and no version check that egress would block", () => {
@@ -34,10 +33,32 @@ describe("agentEnv", () => {
     }
   });
 
-  test("a claude turn gets the proxy and its model from env, as before", () => {
-    const input: TurnInput = { ...base, model: "haiku", harness: "claude", auth: { kind: "proxy", base_url: "https://factory.test/api/llm", token: `sft1.dHVybg.${"A".repeat(43)}` } };
-    const env = agentEnv(HARNESS_PROFILES.claude, input, null, "/c");
-    expect(env).toMatchObject({ IS_SANDBOX: "1", ANTHROPIC_BASE_URL: "https://factory.test/api/llm", ANTHROPIC_AUTH_TOKEN: `sft1.dHVybg.${"A".repeat(43)}`, ANTHROPIC_MODEL: "haiku" });
+  test("a Claude gateway turn gets the gateway's address, a placeholder for the key, an empty ANTHROPIC_API_KEY and its bare model name", () => {
+    const env = agentEnv(HARNESS_PROFILES.claude, { ...base, model: "claude-haiku-5-5", harness: "claude", auth: { kind: "gateway" } }, null, "/c");
+    expect(env).toMatchObject({ IS_SANDBOX: "1", ANTHROPIC_BASE_URL: "https://ai-gateway.vercel.sh/claude-code", ANTHROPIC_AUTH_TOKEN: GATEWAY_KEY_PLACEHOLDER, ANTHROPIC_API_KEY: "", ANTHROPIC_MODEL: "claude-haiku-5-5" });
+  });
+
+  test("a Codex gateway turn gets the gateway as its model provider, with a placeholder for the key and no OpenAI key", () => {
+    const env = agentEnv(HARNESS_PROFILES.codex, { ...base, harness: "codex", auth: { kind: "gateway" } }, null, "/c");
+    expect(env.AI_GATEWAY_API_KEY).toBe(GATEWAY_KEY_PLACEHOLDER);
+    expect(env.CODEX_API_KEY).toBeUndefined();
+    const base_url = "https://ai-gateway.vercel.sh/codex/v1";
+    expect(JSON.parse(env.CODEX_CONFIG ?? "null")).toEqual({
+      model_provider: "vercel",
+      model: "openai/gpt-6.2-sol",
+      model_context_window: 272_000,
+      model_providers: { vercel: { name: "Vercel AI Gateway", base_url, model_catalog_url: `${base_url}/models?catalog=full`, env_key: "AI_GATEWAY_API_KEY", wire_api: "responses" } },
+    });
+  });
+
+  test("Codex on a key keeps every call below the long-prompt price, and on a subscription uses the model's own window", () => {
+    const configOf = (auth: TurnInput["auth"]) => agentEnv(HARNESS_PROFILES.codex, { ...base, harness: "codex", auth }, null, "/c").CODEX_CONFIG;
+    expect(JSON.parse(configOf({ kind: "api_key", value: KEY }) ?? "null")).toEqual({ model_context_window: 272_000 });
+    expect(configOf({ kind: "file", text: LOGIN })).toBeUndefined();
+  });
+
+  test("a gateway turn hands no value the gateway would take as a key", () => {
+    for (const harness of HARNESS_IDS) expect(JSON.stringify(agentEnv(HARNESS_PROFILES[harness], { ...base, harness, auth: { kind: "gateway" } }, null, "/c")), harness).not.toMatch(/vck_|sk-/);
   });
 });
 
@@ -52,15 +73,10 @@ describe("agentEnv for Claude on its own credential", () => {
     for (const name of ["ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY"]) expect(env[name], name).toBeUndefined();
   });
 
-  test("an Anthropic key sets ANTHROPIC_API_KEY and never the proxy's base URL or token", () => {
+  test("an Anthropic key sets ANTHROPIC_API_KEY and never the gateway's base URL or token", () => {
     const env = agentEnv(HARNESS_PROFILES.claude, { ...base, model: null, harness: "claude", auth: { kind: "api_key", value: ANTHROPIC_KEY } }, null, "/c");
     expect(env).toMatchObject({ ANTHROPIC_API_KEY: ANTHROPIC_KEY, ...DIRECT });
     for (const name of ["ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"]) expect(env[name], name).toBeUndefined();
-  });
-
-  test("a proxy turn sets none of the direct-credential variables", () => {
-    const env = agentEnv(HARNESS_PROFILES.claude, { ...base, harness: "claude", auth: { kind: "proxy", base_url: "https://factory.test/api/llm", token: `sft1.dHVybg.${"A".repeat(43)}` } }, null, "/c");
-    for (const name of ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", ...Object.keys(DIRECT)]) expect(env[name], name).toBeUndefined();
   });
 
   test("a Claude token turn creates no creds dir either", () => {
@@ -85,7 +101,7 @@ describe("writeCredentials", () => {
 
   test("a file credential is written 0600 in a 0700 dir at the profile's path, and rewriting it is idempotent", () => {
     const root = mkdtempSync(`${tmpdir()}/creds-`);
-    for (const [harness, path] of [["codex", "codex/auth.json"], ["cursor", "cursor/cursor/auth.json"], ["grok", "grok/auth.json"]] as const) {
+    for (const [harness, path] of [["codex", "codex/auth.json"]] as const) {
       const input: TurnInput = { ...base, harness, auth: { kind: "file", text: LOGIN } };
       writeCredentials(`${root}/${harness}`, HARNESS_PROFILES[harness], input, null);
       writeCredentials(`${root}/${harness}`, HARNESS_PROFILES[harness], input, null);
@@ -104,7 +120,7 @@ describe("writeCredentials", () => {
 
   test("a claude turn creates no creds dir", () => {
     const root = mkdtempSync(`${tmpdir()}/creds-`);
-    writeCredentials(`${root}/claude`, HARNESS_PROFILES.claude, { ...base, harness: "claude", auth: { kind: "proxy", base_url: "https://factory.test/api/llm", token: `sft1.dHVybg.${"A".repeat(43)}` } }, null);
+    writeCredentials(`${root}/claude`, HARNESS_PROFILES.claude, { ...base, harness: "claude", auth: { kind: "gateway" } }, null);
     expect(() => statSync(`${root}/claude`)).toThrow();
   });
 });

@@ -124,7 +124,7 @@ describeDb("workspace settings on Postgres", () => {
     expect((await loadSettings(pg.db)).computeUsdPerHour).toBe(0.2);
     expect((await facts()).map((f) => f.payload)).toEqual([{ by: OWNER, request_id: requestId, changes: { compute_usd_per_hour: { from: DEFAULT_SETTINGS.computeUsdPerHour, to: 0.2 } } }]);
     const [entry] = (await listActivity(pg.db, { limit: 1 })).entries;
-    expect(entry).toMatchObject({ action: "changed_settings", detail: "Compute rate: $0.158/h → $0.200/h" });
+    expect(entry).toMatchObject({ action: "changed_settings", detail: "Compute rate: $0.341/h → $0.200/h" });
   });
 
   test("a negative compute rate is refused before anything is written", async () => {

@@ -66,7 +66,7 @@ function Composer() {
       <div role="dialog">
         <button type="button">Close</button>
       </div>
-      <NewJobForm submissionId={crypto.randomUUID()} email="octocat@example.test" repos={[{ fullName: "acme/web", preset: { harness: "claude", model: null } }]} connected={{ claude: "api_key", codex: "api_key" }} preset={{ harness: "claude", model: null }} />
+      <NewJobForm submissionId={crypto.randomUUID()} email="octocat@example.test" repos={[{ fullName: "acme/web", preset: { harness: "claude", model: null } }]} connected={{ claude: "api_key", codex: "api_key" }} gatewayReady={false} preset={{ harness: "claude", model: null }} />
     </BoardProvider>
   );
 }
@@ -240,14 +240,25 @@ test("typing hides the starting points without removing them, so the centered co
   expect(starters()!.inert).toBe(false);
 });
 
+test("with AI Gateway every harness is ready, so nothing asks for a connection", async () => {
+  render(
+    <BoardProvider initial={[]} readAt={0}>
+      <NewJobForm submissionId={crypto.randomUUID()} email="octocat@example.test" repos={[{ fullName: "acme/web", preset: { harness: "claude", model: null } }]} connected={{}} gatewayReady preset={{ harness: "claude", model: null }} configure />
+    </BoardProvider>,
+  );
+  expect(document.querySelector('a[href="/settings/harnesses"]')).toBeNull();
+  await openPicker();
+  for (const label of ["Claude Code", "Codex"]) expect(harnessGroup(label).querySelector('[role="option"]'), label).not.toBeNull();
+});
+
 test("an owner gets a Connect link naming the harnesses that are not connected; everyone sees them marked and without models", async () => {
-  const props = { submissionId: crypto.randomUUID(), email: "octocat@example.test", repos: [{ fullName: "acme/web", preset: { harness: "claude" as const, model: null } }], connected: { claude: "api_key" as const }, preset: { harness: "claude" as const, model: null } };
+  const props = { submissionId: crypto.randomUUID(), email: "octocat@example.test", repos: [{ fullName: "acme/web", preset: { harness: "claude" as const, model: null } }], connected: { claude: "api_key" as const }, gatewayReady: false, preset: { harness: "claude" as const, model: null } };
   const { rerender } = render(
     <BoardProvider initial={[]} readAt={0}>
       <NewJobForm {...props} configure />
     </BoardProvider>,
   );
-  expect(document.querySelector('a[href="/settings/harnesses"]')?.getAttribute("aria-label"), "the link sits outside the picker, so Tab reaches it").toMatch(/^Connect Codex, .+ and .+$/);
+  expect(document.querySelector('a[href="/settings/harnesses"]')?.getAttribute("aria-label"), "the link sits outside the picker, so Tab reaches it").toBe("Connect Codex");
   await openPicker();
   expect(document.querySelector('[role="listbox"] a'), "the listbox holds only options").toBeNull();
   expect(harnessGroup("Codex").textContent).toContain("not connected");

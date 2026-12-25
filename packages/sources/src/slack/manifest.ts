@@ -7,7 +7,7 @@ export const SLACK_BOT_SCOPES = ["chat:write", "chat:write.public", "channels:jo
 export function slackManifest(baseUrl: string) {
   const at = (path: string) => new URL(path, baseUrl).href;
   return {
-    display_information: { name: "Marshal Factory", description: "Files jobs for the factory and tells you when one needs you.", background_color: "#1f2937" },
+    display_information: { name: "SW FACTORY", description: "Files jobs for the factory and tells you when one needs you.", background_color: "#1f2937" },
     features: {
       bot_user: { display_name: "factory", always_online: true },
       slash_commands: [{ command: SLACK_COMMAND, url: at(SLACK_PATHS.commands), description: "File a job for the factory", usage_hint: "[what to build] | help", should_escape: false }],

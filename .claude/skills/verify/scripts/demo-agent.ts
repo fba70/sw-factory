@@ -3,7 +3,7 @@
  * renders a believable task instead of the recorded hello.txt turn. The work is scripted: no model runs. The session
  * reports a cost, as Claude Code's adapter does, so the job pages and /spend show model spend.
  */
-export type Harness = "claude" | "codex" | "cursor" | "grok";
+export type Harness = "claude" | "codex";
 type PlanStatus = "pending" | "in_progress" | "completed";
 
 export type Beat =
@@ -34,17 +34,6 @@ const AGENTS: Record<Harness, Record<string, unknown>> = {
     agentInfo: { name: "@agentclientprotocol/codex-acp", title: "Codex", version: "2.12.1" },
     agentCapabilities: { loadSession: true, promptCapabilities: { embeddedContext: true, image: true }, mcpCapabilities: { http: true, sse: false } },
     authMethods: [],
-  },
-  cursor: {
-    protocolVersion: 1,
-    agentCapabilities: { loadSession: true, mcpCapabilities: { http: true, sse: true }, promptCapabilities: { audio: false, embeddedContext: false, image: true } },
-    authMethods: [],
-  },
-  grok: {
-    protocolVersion: 1,
-    agentCapabilities: { loadSession: true, promptCapabilities: { image: true, audio: false, embeddedContext: true }, mcpCapabilities: { http: true, sse: true } },
-    authMethods: [],
-    _meta: { agentVersion: "1.0.92" },
   },
 };
 

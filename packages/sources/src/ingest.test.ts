@@ -194,9 +194,9 @@ describeDb("ingest a GitHub issue", () => {
   const sandboxId = SandboxId.parse("sbx-ingest");
   const started: TurnFact[] = [
     { kind: "sandbox_reserved", name: "fx-ingest", recipeHash: null },
-    { kind: "sandbox_attached", name: "fx-ingest", sandboxId, snapshotId: SnapshotId.parse("snp-ingest"), credential: "proxy" },
+    { kind: "sandbox_attached", name: "fx-ingest", sandboxId, snapshotId: SnapshotId.parse("snp-ingest"), credential: "gateway" },
     { kind: "workspace_prepared", path: "/workspace/ingest", baseSha: "e".repeat(40), mode: "clone" },
-    { kind: "turn_started", runId: "trn-turn", sandboxId, deadline: new Date(Date.now() + 3_600_000), credential: "proxy" },
+    { kind: "turn_started", runId: "trn-turn", sandboxId, deadline: new Date(Date.now() + 3_600_000), credential: "gateway" },
   ];
 
   /** A job filed from issue `number`, its first turn running. */

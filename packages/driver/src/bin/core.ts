@@ -1,4 +1,4 @@
-import { CONTROL_FILE_TYPE, controlKindOf, DEADLINE_CONTROL_ID, steerPrompt, StopReason } from "@factory/core";
+import { CONTROL_FILE_TYPE, controlKindOf, DEADLINE_CONTROL_ID, gatewayModel, steerPrompt, StopReason } from "@factory/core";
 import { type AgentEvent, clip, codePointCut, ID_MAX, MESSAGE_PART_MAX, PATH_MAX, PREVIEW_MAX, SUMMARY_MAX, TEXT_MAX, TITLE_MAX } from "@factory/events";
 import { z } from "zod";
 import type { ControlMessage, ReportRequest, TurnInput } from "../protocol";
@@ -9,6 +9,8 @@ import { TURN_LIMITS } from "./limits";
 export type RequestId = number | string;
 export type ReportConnectionId = number;
 export type Tokens = { input: number; output: number; cache_read: number; cache_write: number };
+/** What one prompt used. `models` is empty when the agent did not split it by model. */
+export type PromptUsage = { tokens: Tokens; models: readonly { model: string; tokens: Tokens }[] };
 export interface McpServer {
   name: string;
   command: string;
@@ -52,8 +54,7 @@ export type DriverState = {
   unknownKinds: ReadonlySet<string>;
   reports: number;
   earlySteers: readonly Steer[];
-  earlierPromptTokens: Tokens;
-  retriesSinceAnswer: number;
+  earlierPrompts: PromptUsage;
 };
 
 export const initialDriverState: DriverState = {
@@ -69,8 +70,7 @@ export const initialDriverState: DriverState = {
   unknownKinds: new Set(),
   reports: 0,
   earlySteers: [],
-  earlierPromptTokens: { input: 0, output: 0, cache_read: 0, cache_write: 0 },
-  retriesSinceAnswer: 0,
+  earlierPrompts: { tokens: { input: 0, output: 0, cache_read: 0, cache_write: 0 }, models: [] },
 };
 
 export type DriverInput =
@@ -78,7 +78,6 @@ export type DriverInput =
   | { kind: "acp.response"; request: RequestId; result: unknown }
   | { kind: "acp.error"; request: RequestId; error: AcpError }
   | { kind: "acp.update"; update: unknown; now: number }
-  | { kind: "acp.notification"; method: string; params: unknown }
   | { kind: "acp.permission"; request: RequestId; toolCall: unknown; options: unknown }
   | { kind: "report"; request: ReportRequest; replyTo: ReportConnectionId }
   | { kind: "control"; message: ControlMessage; now: number }
@@ -102,13 +101,8 @@ export type DriverOutput =
 
 const NO_TOKENS: Tokens = { input: 0, output: 0, cache_read: 0, cache_write: 0 };
 
-/** Grok retries an unreachable model host up to 50 times and never fails the prompt itself. */
-export const MODEL_RETRIES_MAX = 5;
-
-/** Cursor's ask-question tool arrives as a permission request with one allow option per answer. */
-export const ASK_QUESTION_SKIP = "__ask_question_skip__";
-
-const ANSWER_KINDS = new Set(["agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update", "plan"]);
+const NO_USAGE: PromptUsage = { tokens: NO_TOKENS, models: [] };
+const MODELS_MAX = 32;
 
 const UNSHOWN_UPDATE_KINDS = new Set(["user_message_chunk", "available_commands_update", "config_option_update", "session_info_update", "current_mode_update"]);
 
@@ -156,8 +150,6 @@ class Step {
         return this.failure(input.request, input.error);
       case "acp.update":
         return this.update(input.update, input.now);
-      case "acp.notification":
-        return this.retryReport(input.params);
       case "acp.permission":
         return this.permission(input);
       case "report":
@@ -209,7 +201,7 @@ class Step {
     switch (phase.kind) {
       case "initializing": {
         const init = InitializeResult.safeParse(result);
-        const version = init.success ? (init.data.agentInfo?.version ?? init.data._meta?.agentVersion ?? "unknown") : "unknown";
+        const version = init.success ? (init.data.agentInfo?.version ?? "unknown") : "unknown";
         this.state = { ...this.state, harnessVersion: clip(version, ID_MAX) };
         const resume = this.turn.input.resume;
         if (resume && init.success && init.data.agentCapabilities?.loadSession) {
@@ -237,15 +229,15 @@ class Step {
       case "cancelling": {
         const prompt = PromptResult.safeParse(result);
         const stop = StopReason.safeParse(prompt.data?.stopReason);
-        const tokens = addTokens(this.state.earlierPromptTokens, prompt.success ? tokensOf(prompt.data) : NO_TOKENS);
-        if (!stop.success || !ACP_STOPS.has(stop.data)) return this.finish("error", null, tokens, `unknown stop reason ${JSON.stringify(prompt.data?.stopReason ?? null)}`);
+        const used = addUsage(this.state.earlierPrompts, prompt.success ? usageOf(prompt.data) : NO_USAGE);
+        if (!stop.success || !ACP_STOPS.has(stop.data)) return this.finish("error", null, used, `unknown stop reason ${JSON.stringify(prompt.data?.stopReason ?? null)}`);
         const after = phase.kind === "cancelling" ? phase.after : this.state.earlySteers.length > 0 ? { kind: "prompt" as const, steers: this.takeEarlySteers() } : null;
         if (after?.kind === "prompt") {
-          this.state = { ...this.state, earlierPromptTokens: tokens };
+          this.state = { ...this.state, earlierPrompts: used };
           return this.steerPrompt(phase.sessionId, after.steers);
         }
-        if (after && !(stop.data === "end_turn" && after.controlId === DEADLINE_CONTROL_ID)) return this.finish("stopped", after.controlId, tokens, null);
-        return this.finish(stop.data, null, tokens, null);
+        if (after && !(stop.data === "end_turn" && after.controlId === DEADLINE_CONTROL_ID)) return this.finish("stopped", after.controlId, used, null);
+        return this.finish(stop.data, null, used, null);
       }
     }
   }
@@ -265,14 +257,18 @@ class Step {
       this.notice("warn", "model_unsupported", `the agent offers no model option, so ${input.model} is not applied`);
       return [];
     }
-    return [{ method: "session/set_config_option", params: { sessionId, configId: "model", value: input.model }, code: "set_model_failed", what: `session/set_config_option model ${input.model}` }];
+    const value = input.auth.kind === "gateway" ? gatewayModel(input.harness, input.model) : input.model;
+    return [{ method: "session/set_config_option", params: { sessionId, configId: "model", value }, code: "set_model_failed", what: `session/set_config_option model ${value}` }];
   }
 
   private failure(request: RequestId, error: AcpError) {
     const { phase } = this.state;
     if (!("request" in phase) || phase.request !== request) return;
     const { message } = error;
-    if (phase.kind !== "cancelling" && this.turn.input.auth.kind !== "proxy" && credentialRejected(error)) return this.credentialRejected(InternalErrorData.safeParse(error.data).data?.message ?? message);
+    if (phase.kind !== "cancelling" && credentialRejected(error)) {
+      if (this.turn.input.auth.kind !== "gateway") return this.credentialRejected(InternalErrorData.safeParse(error.data).data?.message ?? message);
+      this.notice("error", "gateway_refused", `AI Gateway refused the factory's key; check AI_GATEWAY_API_KEY: ${message}`);
+    }
     switch (phase.kind) {
       case "loading":
         this.notice("warn", "load_failed", `session/load failed, starting a new session: ${message}`);
@@ -284,18 +280,18 @@ class Step {
         return this.fail(`${phase.kind === "initializing" ? "initialize" : "session_new"}_failed`, message);
       case "prompting":
       case "cancelling":
-        return this.finish("error", null, this.state.earlierPromptTokens, message);
+        return this.finish("error", null, this.state.earlierPrompts, message);
     }
   }
 
   private credentialRejected(message: string) {
     this.notice("error", "credential_rejected", `the provider refused the credential; reconnect it: ${message}`);
-    this.finish("credential_rejected", null, this.state.earlierPromptTokens, message);
+    this.finish("credential_rejected", null, this.state.earlierPrompts, message);
   }
 
   private fail(code: string, message: string) {
     this.notice("error", code, message);
-    this.finish("error", null, NO_TOKENS, message);
+    this.finish("error", null, NO_USAGE, message);
   }
 
   private ready(sessionId: string, resumed: boolean, mode: string) {
@@ -333,10 +329,10 @@ class Step {
     if (phase.kind === "cancelling") this.setPhase({ ...phase, after });
   }
 
-  private finish(stop: StopReason, stoppedBy: string | null, tokens: Tokens, error: string | null) {
+  private finish(stop: StopReason, stoppedBy: string | null, { tokens, models }: PromptUsage, error: string | null) {
     this.endMessage();
     this.setPhase({ kind: "ended" });
-    this.out.push({ kind: "end", event: { type: "driver.finished", payload: { stop, stopped_by: stoppedBy, tokens, error: error === null ? null : clip(error, SUMMARY_MAX) } } });
+    this.out.push({ kind: "end", event: { type: "driver.finished", payload: { stop, stopped_by: stoppedBy, tokens, ...(models.length > 0 && { models: models.slice(0, MODELS_MAX).map((m) => ({ ...m, model: clip(m.model, ID_MAX) })) }), error: error === null ? null : clip(error, SUMMARY_MAX) } } });
   }
 
   private endMessage() {
@@ -374,8 +370,8 @@ class Step {
 
   private agentExit(code: number | null, signal: string | null) {
     const { phase } = this.state;
-    if (phase.kind === "cancelling") return this.finish("stopped", stoppedBy(phase.after), this.state.earlierPromptTokens, null);
-    this.finish("agent_exited", null, this.state.earlierPromptTokens, `agent exited (${signal ? `signal ${signal}` : `code ${code}`})`);
+    if (phase.kind === "cancelling") return this.finish("stopped", stoppedBy(phase.after), this.state.earlierPrompts, null);
+    this.finish("agent_exited", null, this.state.earlierPrompts, `agent exited (${signal ? `signal ${signal}` : `code ${code}`})`);
   }
 
   private tick(now: number) {
@@ -384,7 +380,7 @@ class Step {
     if (phase.kind === "prompting" && this.state.earlySteers.length > 0) return this.cancel({ kind: "prompt", steers: this.takeEarlySteers() }, now);
     if (phase.kind === "cancelling" && now >= phase.killAt) {
       this.out.push({ kind: "killAgent" });
-      this.finish("stopped", stoppedBy(phase.after), this.state.earlierPromptTokens, `the agent did not stop within ${this.turn.profile.cancelGraceMs / 1000} s of session/cancel`);
+      this.finish("stopped", stoppedBy(phase.after), this.state.earlierPrompts, `the agent did not stop within ${this.turn.profile.cancelGraceMs / 1000} s of session/cancel`);
     }
   }
 
@@ -393,7 +389,6 @@ class Step {
     if (phase.kind === "loading" || phase.kind === "booting") return;
     const kind = UpdateKind.safeParse(raw).data?.sessionUpdate;
     if (kind === undefined) return this.unknown("(missing)", "bad_update");
-    if (this.state.retriesSinceAnswer > 0 && ANSWER_KINDS.has(kind)) this.state = { ...this.state, retriesSinceAnswer: 0 };
     switch (kind) {
       case "agent_message_chunk":
       case "agent_thought_chunk": {
@@ -414,19 +409,6 @@ class Step {
         if (UNSHOWN_UPDATE_KINDS.has(kind)) return;
         return this.unknown(kind, "unknown_update");
     }
-  }
-
-  private retryReport(params: unknown) {
-    if (this.state.phase.kind !== "prompting") return;
-    const retry = RetryState.safeParse(params);
-    if (!retry.success) return;
-    const retriesSinceAnswer = this.state.retriesSinceAnswer + 1;
-    this.state = { ...this.state, retriesSinceAnswer };
-    if (retriesSinceAnswer < MODEL_RETRIES_MAX) return;
-    const reason = `the agent retried its model call ${retriesSinceAnswer} times without an answer: ${retry.data.update.reason ?? "no reason given"}`;
-    this.notice("error", "model_unreachable", reason);
-    this.out.push({ kind: "killAgent" });
-    this.finish("error", null, this.state.earlierPromptTokens, reason);
   }
 
   private unknown(kind: string, code: "unknown_update" | "bad_update") {
@@ -502,20 +484,19 @@ class Step {
   private permission(input: Extract<DriverInput, { kind: "acp.permission" }>) {
     const call = ToolCall.partial().safeParse(input.toolCall).data;
     const options = PermissionOptions.safeParse(input.options).data ?? [];
-    const skip = options.find((o) => o.optionId === ASK_QUESTION_SKIP);
-    const allow = skip ? undefined : options.find((o) => o.kind === "allow_once" || o.kind === "allow_always");
+    const allow = options.find((o) => o.kind === "allow_once" || o.kind === "allow_always");
     const callId = clip(call?.toolCallId || "unknown", ID_MAX);
     const title = clip(call?.title ?? this.state.tools.get(callId)?.title ?? "tool", TITLE_MAX);
-    const reason = skip ? "the factory skips questions; the agent decides" : allow ? "the factory allows every tool in its sandbox" : "no allow option was offered";
+    const reason = allow ? "the factory allows every tool in its sandbox" : "no allow option was offered";
     this.endMessage();
     this.emit({ type: "permission.decided", payload: { call_id: callId, title, decision: allow ? "allow" : "deny", reason } });
-    this.out.push({ kind: "acp.permissionReply", request: input.request, optionId: (skip ?? allow)?.optionId ?? null });
+    this.out.push({ kind: "acp.permissionReply", request: input.request, optionId: allow?.optionId ?? null });
   }
 
   private limit(reason: string) {
     this.notice("error", "limit_reached", reason);
     this.out.push({ kind: "killAgent" });
-    this.finish("error", null, this.state.earlierPromptTokens, reason);
+    this.finish("error", null, this.state.earlierPrompts, reason);
   }
 
   private report(request: ReportRequest, replyTo: ReportConnectionId) {
@@ -550,7 +531,7 @@ class Step {
     if (superseded.length > 0) this.notice("info", "steer_unapplied", `${message.type} ${message.control_id} supersedes steer ${superseded.map((s) => s.controlId).join(", ")}`);
     if (!prompted) {
       this.out.push({ kind: "killAgent" });
-      return this.finish("stopped", message.control_id, NO_TOKENS, null);
+      return this.finish("stopped", message.control_id, NO_USAGE, null);
     }
     this.cancel({ kind: "end", control: message.type, controlId: message.control_id }, now);
   }
@@ -579,45 +560,47 @@ export function lineDelta(oldText: string, newText: string): { added: number; re
   return { added: b.length - start - end, removed: a.length - start - end };
 }
 
-function tokensOf(result: z.infer<typeof PromptResult>): Tokens {
-  const models = result._meta?.quota?.model_usage;
-  if (models && models.length > 0) {
-    return models.reduce<Tokens>(
-      (sum, { token_count: t }) => ({
-        input: sum.input + (t.inputTokens ?? 0),
-        output: sum.output + (t.outputTokens ?? 0),
-        cache_read: sum.cache_read + (t.cachedInputTokens ?? 0),
-        cache_write: sum.cache_write + (t.cachedWriteTokens ?? 0),
-      }),
-      NO_TOKENS,
-    );
+function usageOf(result: z.infer<typeof PromptResult>): PromptUsage {
+  const reported = result._meta?.quota?.model_usage;
+  if (reported && reported.length > 0) {
+    const models = reported.map(({ model, token_count: t }) => ({
+      model,
+      tokens: { input: t.inputTokens ?? 0, output: t.outputTokens ?? 0, cache_read: t.cachedInputTokens ?? 0, cache_write: t.cachedWriteTokens ?? t.cacheWriteInputTokens ?? 0 },
+    }));
+    return { tokens: models.reduce((sum, m) => addTokens(sum, m.tokens), NO_TOKENS), models };
   }
-  const u = result.usage ?? result._meta?.usage;
-  return u ? { input: u.inputTokens ?? 0, output: u.outputTokens ?? 0, cache_read: u.cachedReadTokens ?? 0, cache_write: u.cachedWriteTokens ?? 0 } : NO_TOKENS;
+  const u = result.usage;
+  return u ? { tokens: { input: u.inputTokens ?? 0, output: u.outputTokens ?? 0, cache_read: u.cachedReadTokens ?? 0, cache_write: u.cachedWriteTokens ?? 0 }, models: [] } : NO_USAGE;
+}
+
+function addUsage(a: PromptUsage, b: PromptUsage): PromptUsage {
+  const models = new Map(a.models.map((m) => [m.model, m.tokens]));
+  for (const { model, tokens } of b.models) models.set(model, addTokens(models.get(model) ?? NO_TOKENS, tokens));
+  return { tokens: addTokens(a.tokens, b.tokens), models: [...models].map(([model, tokens]) => ({ model, tokens })) };
 }
 
 const n = z.number().int().nonnegative();
 const InitializeResult = z.object({
   agentInfo: z.object({ version: z.string().min(1) }).nullish(),
   agentCapabilities: z.object({ loadSession: z.boolean().nullish() }).nullish(),
-  _meta: z.object({ agentVersion: z.string().min(1).nullish() }).nullish(),
 });
 const SessionResult = z.object({
   sessionId: z.string().min(1).optional(),
   modes: z.object({ currentModeId: z.string().min(1) }).nullish(),
   configOptions: z.array(z.object({ id: z.string() })).nullish(),
 });
-const PromptUsage = z.object({ inputTokens: n.nullish(), outputTokens: n.nullish(), cachedReadTokens: n.nullish(), cachedWriteTokens: n.nullish() });
+const ReportedUsage = z.object({ inputTokens: n.nullish(), outputTokens: n.nullish(), cachedReadTokens: n.nullish(), cachedWriteTokens: n.nullish() });
+/** Claude's adapter names cache writes `cachedWriteTokens`, and Codex's `cacheWriteInputTokens`. */
+const ModelTokenCount = z.object({ inputTokens: n.nullish(), outputTokens: n.nullish(), cachedInputTokens: n.nullish(), cachedWriteTokens: n.nullish(), cacheWriteInputTokens: n.nullish() });
 const PromptResult = z.object({
   stopReason: z.string(),
-  usage: PromptUsage.nullish(),
+  usage: ReportedUsage.nullish(),
   _meta: z
     .object({
-      usage: PromptUsage.nullish(),
       quota: z
         .object({
           model_usage: z
-            .array(z.object({ token_count: z.object({ inputTokens: n.nullish(), outputTokens: n.nullish(), cachedInputTokens: n.nullish(), cachedWriteTokens: n.nullish() }) }))
+            .array(z.object({ model: z.string().min(1), token_count: ModelTokenCount }))
             .nullish(),
         })
         .nullish(),
@@ -647,18 +630,13 @@ const ToolCall = z.object({
 });
 const Plan = z.object({ entries: z.array(z.object({ content: z.string(), status: z.string() })) });
 const Usage = z.object({ used: n.optional(), size: n.optional(), cost: z.object({ amount: z.number().nonnegative() }).nullish() });
-const RetryState = z.object({ update: z.object({ sessionUpdate: z.literal("retry_state"), type: z.literal("retrying"), reason: z.string().optional() }) });
 const PermissionOptions = z.array(z.object({ optionId: z.string(), kind: z.string() }));
 
 const InternalErrorData = z.object({ message: z.string().optional(), http_status: z.number().optional() });
 
-/**
- * ACP's auth_required; Cursor's answer to a bad key on session/new; or Grok's on session/prompt when its key probe at
- * initialize timed out and let the key through (HTTP 400 "Incorrect API key provided", live 2026-11-30).
- */
+/** ACP's auth_required, or an internal error that names the provider's refusal. */
 function credentialRejected({ code, data }: AcpError): boolean {
   if (code === -32000) return true;
-  if (code !== -32603) return false;
-  const { message = "", http_status } = InternalErrorData.safeParse(data).data ?? {};
-  return message === "Failed to initialize session services" || http_status === 401 || http_status === 403 || message.includes("Incorrect API key provided");
+  const status = code === -32603 ? InternalErrorData.safeParse(data).data?.http_status : undefined;
+  return status === 401 || status === 403;
 }

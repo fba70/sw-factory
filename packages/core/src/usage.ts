@@ -51,9 +51,10 @@ export function addModelSpend(a: ModelSpend, b: ModelSpend): ModelSpend {
   return { usd: a.usd === null ? b.usd : b.usd === null ? a.usd : roundUsd(a.usd + b.usd), tokens: addTokens(a.tokens, b.tokens), unpricedTokens: addTokens(a.unpricedTokens, b.unpricedTokens), unmeteredTurns: a.unmeteredTurns + b.unmeteredTurns };
 }
 
-/** What a sandbox costs and how long it idles before it suspends, on the platform that runs it. */
-export const SANDBOX_BILLING = { cpuUsdPerActiveHour: 0.12, memoryUsdPerHour: 0.038, idleTailMs: 900_000 } as const;
-export const SANDBOX_USD_PER_HOUR = SANDBOX_BILLING.cpuUsdPerActiveHour + SANDBOX_BILLING.memoryUsdPerHour;
+/** Vercel Sandbox's list prices, the size every sandbox has, and about how long a job sandbox still runs after its work ended, until the pipeline stops it. */
+export const SANDBOX_BILLING = { cpuUsdPerActiveHour: 0.128, memoryUsdPerGbHour: 0.0212, vcpus: 2, memoryGb: 4, idleTailMs: 2 * 60_000 } as const;
+/** The most an awake hour costs, with every CPU busy. An agent mostly waits for its model, so a real hour costs less. */
+export const SANDBOX_USD_PER_HOUR = SANDBOX_BILLING.vcpus * SANDBOX_BILLING.cpuUsdPerActiveHour + SANDBOX_BILLING.memoryGb * SANDBOX_BILLING.memoryUsdPerGbHour;
 
 const CLOCK_SPAN_MAX_MS = Math.max(runLifetimeMs("runTurn"), runLifetimeMs("runCommand"), runLifetimeMs("runChecks"));
 

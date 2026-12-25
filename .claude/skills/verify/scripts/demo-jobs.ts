@@ -145,7 +145,7 @@ export const PR_JOBS: DemoPrJob[] = [
   {
     title: "Fix timezone bug in invoice due dates",
     repo: "acme/api",
-    harness: "cursor",
+    harness: "codex",
     pr: { number: 1287, checks: "green", merge: true, files: { "src/invoices/due-date.ts": "export const dueDate = (issued: Date, days: number, tz: string) => addDays(startOfDayIn(issued, tz), days);\n" } },
     script: {
       end: "end_turn",
@@ -163,8 +163,7 @@ export const PR_JOBS: DemoPrJob[] = [
   {
     title: "Remove unused Lodash imports",
     repo: "acme/web",
-    harness: "grok",
-    model: "Grok 4.6",
+    harness: "claude",
     pr: { number: 862, checks: "green", merge: false, files: { "src/lib/format.ts": "export const titleCase = (s: string) => s.replace(/\\b\\w/g, (c) => c.toUpperCase());\n" } },
     script: {
       end: "end_turn",
@@ -238,7 +237,7 @@ export const RUNNING: DemoJob[] = [
   {
     title: "Cache product search results in Redis",
     repo: "acme/storefront",
-    harness: "grok",
+    harness: "codex",
     script: busy(
       "implementing",
       "Adding a read-through cache around product search",

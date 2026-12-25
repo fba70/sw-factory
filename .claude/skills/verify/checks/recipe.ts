@@ -9,9 +9,6 @@ import type { Locator, Page } from "playwright";
 import { rows, table } from "../scripts/db";
 import { openDashboard, reposPath } from "../scripts/drive";
 import { serveFakeGitHub } from "../scripts/fake-github";
-import { needsPipeline } from "../scripts/run";
-
-needsPipeline("recipe");
 
 const repo = `acme/recipe-${randomUUID().slice(0, 6)}`;
 const recipeText = JSON.stringify({ runtimes: { bun: "1.4.4" }, setup: ["bun install --frozen-lockfile"], checks: { test: "bun test" }, hosts: ["npm.pkg.github.com"] });

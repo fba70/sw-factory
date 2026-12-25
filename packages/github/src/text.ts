@@ -17,7 +17,7 @@ export function neutralize(text: string): string {
   );
 }
 
-const HEADER = "> [!NOTE]\n> Written by the Marshal Factory agent. Mentions and issue-closing keywords below are disabled.\n\n";
+const HEADER = "> [!NOTE]\n> Written by the SW FACTORY agent. Mentions and issue-closing keywords below are disabled.\n\n";
 const FOOTER = "\n\n---\n_End of the agent's text._";
 
 const clip = (text: string, max: number) => {

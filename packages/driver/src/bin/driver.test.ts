@@ -8,8 +8,9 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, st
 import { createConnection } from "node:net";
 import { basename, dirname } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { AgentPid, CHECKOUT_ENV, REPORT_SOCKET_ENV, type ReportReply, fingerprintOf, SCREENSHOTS_ENV, StartResult, StoredTurnInput, TurnInput, type TurnPaths } from "../protocol";
-import { alive, CLAIMER, type DriverRoot, driverRoot, ENV_AGENT, FIXTURE_LLM_TOKEN, HOSTILE_AGENT, LEAKY_AGENT, runDriverCommand, STUBBORN_AGENT } from "./fixtures/root";
+import { AgentPid, CHECKOUT_ENV, REPORT_SOCKET_ENV, type ReportReply, fingerprintOf, SCREENSHOTS_ENV, StartResult, StoredTurnInput, type TurnPaths } from "../protocol";
+import { alive, CLAIMER, type DriverRoot, driverRoot, ENV_AGENT, FIXTURE_KEY, HOSTILE_AGENT, LEAKY_AGENT, runDriverCommand, STUBBORN_AGENT } from "./fixtures/root";
+import { GATEWAY_KEY_PLACEHOLDER } from "./harness";
 import { TURN_LIMITS } from "./limits";
 import { LogWriter } from "./log";
 import { Secrets } from "./secrets";
@@ -107,6 +108,17 @@ describe("the claim", () => {
     expect(readFileSync(marker, "utf8").trim().split("\n")).toHaveLength(1);
   });
 
+  test("sweep marks its turn in the turn's own dir, prints nothing, and a second sweep changes nothing", async () => {
+    const { turn, paths } = root.turn(true);
+    rmSync(paths.dir, { recursive: true });
+    expect(await runDriverCommand(root, ["sweep", turn])).toEqual({ stdout: "", stderr: "", exitCode: 0 });
+    expect(statSync(paths.dir).mode & 0o777).toBe(0o755);
+    const marked = statSync(paths.swept);
+    expect(marked.mode & 0o777).toBe(0o600);
+    expect((await runDriverCommand(root, ["sweep", turn])).exitCode).toBe(0);
+    expect(statSync(paths.swept).mtimeMs).toBe(marked.mtimeMs);
+  });
+
   test("start without input.json reports no_input and spawns nothing", async () => {
     const { turn, paths } = root.turn();
     expect(JSON.parse((await runDriverCommand(root, ["start", turn])).stdout)).toEqual({ kind: "no_input" });
@@ -115,12 +127,12 @@ describe("the claim", () => {
 
   test("driver.err is root's alone at 0600, and a start_failed detail read from it holds no secret of the turn", async () => {
     const { turn, paths } = root.turn(true);
-    writeFileSync(paths.err, `agent said ${FIXTURE_LLM_TOKEN}\n`, { mode: 0o644 });
+    writeFileSync(paths.err, `agent said ${FIXTURE_KEY}\n`, { mode: 0o644 });
     chmodSync(paths.dir, 0o555);
     try {
       const started = StartResult.parse(JSON.parse((await runDriverCommand(root, ["start", turn])).stdout));
       expect(started).toMatchObject({ kind: "start_failed", detail: expect.stringContaining("agent said [redacted]") });
-      expect(JSON.stringify(started)).not.toContain(FIXTURE_LLM_TOKEN);
+      expect(JSON.stringify(started)).not.toContain(FIXTURE_KEY);
       expect(statSync(paths.err).mode & 0o777).toBe(0o600);
     } finally {
       chmodSync(paths.dir, 0o755);
@@ -241,9 +253,9 @@ describe("a hostile agent", () => {
     expect(events.at(-1)).toMatchObject({ type: "driver.finished", payload: { stop: "end_turn" } });
   });
 
-  test("the turn's model token from input.json never reaches the log, though the driver's own env does not hold it", async () => {
-    const { paths, log } = await runHostile("leak", [FIXTURE_LLM_TOKEN]);
-    expect(log).not.toContain(FIXTURE_LLM_TOKEN);
+  test("the turn's model key from input.json never reaches the log, though the driver's own env does not hold it", async () => {
+    const { paths, log } = await runHostile("leak", [FIXTURE_KEY]);
+    expect(log).not.toContain(FIXTURE_KEY);
     const events = logLines(paths).flatMap((l) => (l.kind === "event" ? [l.event] : []));
     expect(events.find((e) => e.type === "tool.finished")).toMatchObject({ payload: { output: "SECRET=[redacted]\n[redacted]" } });
     expect(events.find((e) => e.type === "agent.message")).toMatchObject({ payload: { text: expect.stringContaining("I found [redacted].") } });
@@ -439,9 +451,8 @@ describe("the report tool's screenshot directory", () => {
 });
 
 describe("the agent's model access", () => {
-  test("the agent gets the turn's proxy URL and token, and never the sandbox's ANTHROPIC_API_KEY", async () => {
-    const { turn, paths } = root.turn(true);
-    const input = TurnInput.parse(JSON.parse(readFileSync(paths.input, "utf8")));
+  test("a gateway turn's agent gets the gateway's address and a placeholder, and never the sandbox's ANTHROPIC_API_KEY", async () => {
+    const { turn, paths } = root.turn(true, { kind: "gateway" });
     const envFile = `${paths.dir}/agent.env`;
     const env = {
       FACTORY_AGENT_COMMAND: JSON.stringify([...RUN_TS, ENV_AGENT, envFile]),
@@ -452,24 +463,22 @@ describe("the agent's model access", () => {
     expect(StartResult.parse(JSON.parse((await runDriverCommand(root, ["start", turn], env)).stdout)).kind).toBe("started");
     await waitFor(() => existsSync(envFile) && fileSize(envFile) > 0);
     const seen = JSON.parse(readFileSync(envFile, "utf8")) as Record<string, string>;
-    expect(seen.ANTHROPIC_API_KEY).toBeUndefined();
+    expect(seen.ANTHROPIC_API_KEY).toBe("");
     expect(Object.values(seen)).not.toContain("sk-ant-in-the-sandbox-env");
-    expect(input.auth.kind).toBe("proxy");
-    if (input.auth.kind === "proxy") expect({ base: seen.ANTHROPIC_BASE_URL, token: seen.ANTHROPIC_AUTH_TOKEN }).toEqual({ base: input.auth.base_url, token: input.auth.token });
+    expect(seen).toMatchObject({ ANTHROPIC_BASE_URL: "https://ai-gateway.vercel.sh/claude-code", ANTHROPIC_AUTH_TOKEN: GATEWAY_KEY_PLACEHOLDER });
   });
 
   test("the driver takes the credential out of input.json before the agent starts, and leaves the file 0600", async () => {
     const { turn, paths } = root.turn(true);
-    const handed = TurnInput.parse(JSON.parse(readFileSync(paths.input, "utf8")));
     const envFile = `${paths.dir}/agent.env`;
     const env = { FACTORY_AGENT_COMMAND: JSON.stringify([...RUN_TS, ENV_AGENT, envFile]), FACTORY_AGENT_USER: "", FACTORY_WORKSPACE_ROOT: root.workspace };
     expect(StartResult.parse(JSON.parse((await runDriverCommand(root, ["start", turn], env)).stdout)).kind).toBe("started");
     await waitFor(() => existsSync(envFile) && fileSize(envFile) > 0);
     const seen = JSON.parse(readFileSync(envFile, "utf8")) as Record<string, string>;
     const stored = readFileSync(paths.input, "utf8");
-    expect(handed.auth.kind === "proxy" && seen.ANTHROPIC_AUTH_TOKEN === handed.auth.token, "the agent got this turn's token through its env").toBe(true);
-    if (handed.auth.kind === "proxy") expect(stored).not.toContain(handed.auth.token);
-    if (handed.auth.kind === "proxy") expect(StoredTurnInput.parse(JSON.parse(stored)).auth).toEqual({ kind: "spent", was: "proxy", secrets: [fingerprintOf(handed.auth.token)], login_sha256: null });
+    expect(seen.ANTHROPIC_API_KEY === FIXTURE_KEY, "the agent got this turn's key through its env").toBe(true);
+    expect(stored).not.toContain(FIXTURE_KEY);
+    expect(StoredTurnInput.parse(JSON.parse(stored)).auth).toEqual({ kind: "spent", was: "api_key", secrets: [fingerprintOf(FIXTURE_KEY)], login_sha256: null });
     expect(statSync(paths.input).mode & 0o777).toBe(0o600);
     expect(readdirSync(paths.dir).filter((name) => name.startsWith("input.json."))).toEqual([]);
   });

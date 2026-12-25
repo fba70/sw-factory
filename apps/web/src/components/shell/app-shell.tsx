@@ -8,7 +8,6 @@ import { usePathname } from "next/navigation";
 import { useTheme } from "next-themes";
 import { createContext, type ReactElement, type ReactNode, use, useEffect, useState, useTransition } from "react";
 import { signOut } from "@/app/actions";
-import { LogoTile } from "@/components/brand/logo";
 import { Button } from "@/components/ui/button";
 import { insideLayer, isTyping } from "@/components/kit/use-list-keys";
 import { KEYS, pressedKey } from "@/components/palette/shortcuts";
@@ -19,6 +18,7 @@ import { Menu, MenuItem, MenuLinkItem, MenuPopup, MenuSeparator, MenuTrigger } f
 import { Sheet, SheetPopup, SheetTitle } from "@/components/ui/sheet";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "@/components/ui/tooltip";
 import { UserAvatar } from "@/components/user-avatar";
+import { APP_INITIALS, APP_TITLE } from "@/lib/page-title";
 import { cn } from "@/lib/utils";
 import { useBoard } from "../../live/board-provider";
 import { badgeOf } from "../../live/use-board-feed";
@@ -203,11 +203,9 @@ function Sidebar({ role, email, setup, collapsed, onToggle, onNavigate }: Sideba
   const fade = cn("transition-opacity duration-150", collapsed && "pointer-events-none opacity-0");
   return (
     <div className="flex h-full min-h-0 flex-col text-sm whitespace-nowrap">
-      {/* Centering in the 43px row below the border would put the tile at y 11.5 and blur its edges. */}
-      <div className="flex h-11 shrink-0 items-start border-b px-1.5 pt-1.5">
-        <Link href="/" onClick={onNavigate} className="flex h-8 min-w-0 items-center gap-2 rounded-md px-2 outline-none focus-visible:ring-2 focus-visible:ring-ring">
-          <LogoTile />
-          <span className={cn("min-w-0 truncate font-medium", fade)}>Marshal Factory</span>
+      <div className="flex h-11 shrink-0 items-center border-b px-1.5">
+        <Link href="/" aria-label={APP_TITLE} onClick={onNavigate} className={cn("flex h-8 min-w-0 items-center rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring", collapsed ? "w-full justify-center" : "px-2")}>
+          <span className="min-w-0 truncate font-medium">{collapsed ? APP_INITIALS : APP_TITLE}</span>
         </Link>
       </div>
       <nav aria-label="Main" className="flex min-h-0 flex-1 flex-col gap-4 overflow-x-hidden overflow-y-auto px-1.5 py-2 [scrollbar-width:thin]">

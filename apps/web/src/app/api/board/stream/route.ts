@@ -4,6 +4,7 @@ import { liveBoard } from "../../../../services";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 800;
 
 export function GET(request: Request): Promise<Response> {
   return streamBoard(request, {

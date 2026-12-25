@@ -65,7 +65,7 @@ describe("spend", () => {
 
   test("compute runs from the attach to the turn's end plus the idle tail, never past now", () => {
     const view = foldFeed(EMPTY_VIEW, run(null));
-    expect(jobComputeSeconds(view, T0 + 60 * MIN)).toBe(20 * 60);
+    expect(jobComputeSeconds(view, T0 + 60 * MIN)).toBe(7 * 60);
     expect(jobComputeSeconds(view, T0 + 2 * MIN)).toBe(2 * 60);
   });
 });
@@ -461,7 +461,7 @@ describe("attempts", () => {
     ];
     const view = foldFeed(foldFeed(EMPTY_VIEW, attempt1), retried());
     expect(attemptsOf(view)[0]!.model.usd).toBe(0.4);
-    expect(jobComputeSeconds(view, T0 + 60 * MIN), "five minutes of work and the idle tail").toBe(20 * 60);
+    expect(jobComputeSeconds(view, T0 + 60 * MIN), "five minutes of work and the idle tail").toBe(7 * 60);
     const released = foldFeed(view, [when({ type: "sandbox.released", payload: { attempt: ONE, sandbox_id: "sbx-a" as never } }, "job", 6 * MIN)]);
     expect(jobComputeSeconds(released, T0 + 60 * MIN)).toBe(6 * 60);
   });

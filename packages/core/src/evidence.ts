@@ -122,7 +122,7 @@ export function planChecks({ recipe, packageJson, files }: { recipe: Recipe | nu
 }
 
 /** Names whose values never belong in an output tail, whatever the recipe lists. */
-export const SECRET_ENV = ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CODEX_API_KEY", "OPENAI_API_KEY", "CURSOR_API_KEY", "XAI_API_KEY", "GITHUB_TOKEN", "GH_TOKEN", "FACTORY_INGEST_SECRET", "DATABASE_URL", "DATABASE_URL_UNPOOLED"];
+export const SECRET_ENV = ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CODEX_API_KEY", "OPENAI_API_KEY", "AI_GATEWAY_API_KEY", "GITHUB_TOKEN", "GH_TOKEN", "FACTORY_INGEST_SECRET", "DATABASE_URL", "DATABASE_URL_UNPOOLED"];
 
 /**
  * The end of a check's output worth keeping: credentials redacted by name and by shape
@@ -133,41 +133,23 @@ export function outputTail(output: string, { envNames = [], secrets = [] }: { en
   return logExcerpt(redactSecrets(output.slice(-OUTPUT_KEEP_CHARS), secrets), [...envNames, ...SECRET_ENV], OUTPUT_TAIL_LINES).slice(-OUTPUT_TAIL_CHARS);
 }
 
-/**
- * Runs one command; exitCode null when it was killed or never started. Output is stdout and stderr
- * together. It throws only when the machine itself is unreachable, which is no result for the check.
- */
-export type CheckRunner = (command: string, timeoutMs: number) => Promise<{ exitCode: number | null; output: string }>;
-
-/** A command as bash runs it, with stderr into stdout so the tail reads in order. */
-export const combined = (command: string) => `exec 2>&1\n${command}`;
-
-/**
- * Runs the planned checks one after another, every one even after a failure, so the evidence says
- * which pass and which fail. A setup that fails is recorded as a failed custom check before them.
- */
-export async function runChecks(
-  plan: Pick<CheckPlan, "checks" | "envNames"> & { setup?: readonly string[] },
-  run: CheckRunner,
-  { secrets = [], timeoutMs = CHECK_TIMEOUT_MS, now = Date.now }: { secrets?: readonly string[]; timeoutMs?: number; now?: () => number } = {},
-): Promise<EvidenceCheck[]> {
-  const steps: PlannedCheck[] = [...(plan.setup?.length ? [{ name: "custom" as const, command: plan.setup.join(" && ") }] : []), ...plan.checks];
-  const results: EvidenceCheck[] = [];
-  for (const step of steps.slice(0, MAX_EVIDENCE_CHECKS)) {
-    const started = now();
-    const { exitCode, output } = await run(step.command, timeoutMs);
-    results.push({
-      name: step.name,
-      command: step.command.slice(0, 2000),
-      exitCode,
-      startedAt: new Date(started).toISOString(),
-      durationMs: Math.max(0, Math.round(now() - started)),
-      outputTail: outputTail(output, { envNames: plan.envNames, secrets }),
-      passed: exitCode === 0,
-    });
-  }
-  return results;
+/** What one command did: exitCode null when it was killed or never started, and output is stdout and stderr together. */
+export interface CommandRun {
+  exitCode: number | null;
+  output: string;
+  startedAt: Date;
+  endedAt: Date;
 }
+
+export const evidenceCheckOf = (step: PlannedCheck, ran: CommandRun, redact: { envNames?: readonly string[]; secrets?: readonly string[] } = {}): EvidenceCheck => ({
+  name: step.name,
+  command: step.command.slice(0, 2000),
+  exitCode: ran.exitCode,
+  startedAt: ran.startedAt.toISOString(),
+  durationMs: Math.max(0, ran.endedAt.getTime() - ran.startedAt.getTime()),
+  outputTail: outputTail(ran.output, redact),
+  passed: ran.exitCode === 0,
+});
 
 export type EvidenceLine = { text: string; tone: "success" | "destructive" | "warning" | "muted" };
 

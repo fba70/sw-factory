@@ -1,7 +1,6 @@
-export { hasEnded, SANDBOX_STATUSES, type SandboxApi, type SandboxStatus, statusOf } from "./api";
+export { hasEnded, type NetworkPolicy, SANDBOX_STATUSES, type SandboxApi, type SandboxCreateInput, type SandboxExecOptions, type SandboxStatus, statusOf } from "./api";
 export * from "./client";
-export { type ConfiguredGroup, connectDashboardPlatform, connectPlatform, type DashboardPlatform, localTasks, type Platform } from "./platform";
-export { connectLocalOperator, connectOperator, type RunControl } from "./operator";
-export * from "./base-snapshot";
-export * from "./snapshot-build";
+export { type AgentImage, agentImage, configuredAgentImage } from "./image";
+export { connectDashboardPlatform, connectPlatform, type DashboardPlatform, type Platform } from "./platform";
+export { connectOperator, type Operator, type RunControl, type TaskRunView } from "./operator";
 export * from "./local-root";

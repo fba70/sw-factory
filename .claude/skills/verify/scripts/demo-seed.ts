@@ -21,17 +21,15 @@ import { demoPrs } from "./demo-pr";
 import { composerPreset, openDashboard, pickHarness, repoPill, reposPath } from "./drive";
 import { serveFakeGitHub } from "./fake-github";
 import { connectGitHubAs, OCTOCAT_ON_GITHUB, OWNER_EMAIL } from "./people";
-import { needsPipeline, REPO_ROOT, runEnv } from "./run";
-
-needsPipeline("demo-seed");
+import { REPO_ROOT, runEnv } from "./run";
 
 const DEMO_DIR = join(REPO_ROOT, ".verify/demo");
 const env = runEnv();
 const FIXTURE = env.FACTORY_LOCAL_FIXTURE ?? "";
 if (FIXTURE !== join(DEMO_DIR, "agent.acp.jsonl")) throw new Error(`start the run with FACTORY_LOCAL_FIXTURE=${join(DEMO_DIR, "agent.acp.jsonl")}, so each job replays its own script`);
 /** The harness form checks each provider's key shape; nothing calls the provider locally. */
-const KEY_PREFIX = { claude: "sk-ant-api03-", codex: "sk-", cursor: "key_", grok: "xai-" } as const;
-const HARNESS_NAMES = { claude: "Claude Code", codex: "Codex", cursor: "Cursor", grok: "Grok Build" } as const;
+const KEY_PREFIX = { claude: "sk-ant-api03-", codex: "sk-" } as const;
+const HARNESS_NAMES = { claude: "Claude Code", codex: "Codex" } as const;
 /** No setup, and checks that pass on this machine: runChecks runs them here, in the job's scratch checkout. */
 const DEMO_RECIPE = JSON.stringify({ setup: [], checks: { test: "true", lint: "true" } });
 
@@ -117,8 +115,8 @@ try {
 
   await page.goto("/settings/harnesses");
   await page.waitForLoadState("networkidle").catch(() => {});
-  // Claude Code on an API key reports its own cost; on the server key the model proxy meters it, and locally that is $0.
-  for (const harness of ["claude", "codex", "cursor", "grok"] as const) {
+  // Claude Code on an API key reports its own cost; so each scripted session shows its own spend.
+  for (const harness of ["claude", "codex"] as const) {
     const form = page.locator(`[data-harness="${harness}"]`).locator("form").filter({ has: page.getByRole("textbox", { name: "API key" }) });
     await form.getByRole("textbox", { name: "API key" }).fill(`${KEY_PREFIX[harness]}demo-${crypto.randomUUID()}`);
     await form.getByRole("button", { name: "Save" }).click();

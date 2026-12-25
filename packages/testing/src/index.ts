@@ -1,6 +1,6 @@
 export * from "./batches";
-export * from "./contained";
 export * from "./processes";
+export * from "./run-ts";
 export * from "./serve";
 export * from "./postgres";
 export * from "./stall-proxy";

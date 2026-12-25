@@ -1,54 +1,47 @@
-import { describe, expect, test } from "@factory/testing/test";
-import { restartWebService } from "./operator";
+import { expect, test } from "@factory/testing/test";
+import { connectOperator } from "./operator";
 
-const KEY = "rnd_test";
+const ENV = { FACTORY_URL: "https://factory.test", FACTORY_OPS_SECRET: "ops-secret" };
 
-function fakeServices(services: readonly { id: string; name: string }[], restart = 202) {
-  const requests: { method: string; url: string; auth: string | null }[] = [];
-  const fetchFn = (async (input: string | URL | Request, init?: RequestInit) => {
-    const url = String(input);
-    const method = init?.method ?? "GET";
-    requests.push({ method, url, auth: new Headers(init?.headers).get("authorization") });
-    if (method === "GET" && url.startsWith("https://api.render.com/v1/services?")) return Response.json(services.map((service) => ({ service, cursor: "c" })));
-    if (method === "POST" && /\/v1\/services\/[^/]+\/restart$/.test(url)) return new Response(null, { status: restart });
-    return new Response("unexpected", { status: 500 });
+function recorder(answers: { status?: number; body: unknown }[]) {
+  const calls: { method: string; url: string; auth: string | null; body: unknown }[] = [];
+  const fetchFn = (async (url: string, init: RequestInit) => {
+    calls.push({ method: init.method!, url, auth: new Headers(init.headers).get("authorization"), body: init.body ? JSON.parse(String(init.body)) : null });
+    const answer = answers.shift()!;
+    return Response.json(answer.body, { status: answer.status ?? 200 });
   }) as typeof fetch;
-  return { fetchFn, requests };
+  return { calls, operator: connectOperator(ENV, "the kit", { fetchFn, pollMs: 0 }) };
 }
 
-describe("restartWebService", () => {
-  test("finds factory-web by name and type, then POSTs its restart, and an empty FACTORY_WEB_NAME keeps the default", async () => {
-    const { fetchFn, requests } = fakeServices([
-      { id: "srv-web", name: "factory-web" },
-      { id: "srv-other", name: "factory-web-staging" },
-    ]);
-    await restartWebService(KEY, { FACTORY_WEB_NAME: "" }, fetchFn);
-    expect(requests).toEqual([
-      { method: "GET", url: "https://api.render.com/v1/services?name=factory-web&type=web_service&limit=100", auth: `Bearer ${KEY}` },
-      { method: "POST", url: "https://api.render.com/v1/services/srv-web/restart", auth: `Bearer ${KEY}` },
-    ]);
-  });
+test("the operator names what its environment misses", () => {
+  expect(() => connectOperator({}, "the kit")).toThrow("the kit needs FACTORY_URL, FACTORY_OPS_SECRET in its environment");
+  expect(() => connectOperator({ FACTORY_URL: ENV.FACTORY_URL }, "the kit")).toThrow("the kit needs FACTORY_OPS_SECRET in its environment");
+});
 
-  test("FACTORY_WEB_NAME picks another service", async () => {
-    const { fetchFn, requests } = fakeServices([{ id: "srv-b", name: "web-b" }]);
-    await restartWebService(KEY, { FACTORY_WEB_NAME: "web-b" }, fetchFn);
-    expect(requests.map((r) => r.url)).toEqual(["https://api.render.com/v1/services?name=web-b&type=web_service&limit=100", "https://api.render.com/v1/services/srv-b/restart"]);
-  });
+test("runTask starts the task and reads it until it is over", async () => {
+  const { calls, operator } = recorder([
+    { body: { runId: "run 1" } },
+    { body: { status: "pending" } },
+    { body: { status: "unknown" } },
+    { body: { status: "succeeded", value: { swept: 2 } } },
+  ]);
+  expect(await operator.runTask("reconcile", [{ job: "J-1" }], "key-1")).toEqual({ status: "succeeded", value: { swept: 2 } });
+  expect(calls[0]).toEqual({ method: "POST", url: "https://factory.test/api/ops/tasks", auth: "Bearer ops-secret", body: { task: "reconcile", args: [{ job: "J-1" }], key: "key-1" } });
+  expect(calls.slice(1).map((call) => `${call.method} ${call.url} ${call.auth}`)).toEqual(Array(3).fill("GET https://factory.test/api/ops/tasks?run=run+1 Bearer ops-secret"));
+});
 
-  test.each([
-    [0, []],
-    [2, [
-      { id: "srv-1", name: "factory-web" },
-      { id: "srv-2", name: "factory-web" },
-    ]],
-  ] as const)("refuses to restart when %i services match, and POSTs nothing", async (count, services) => {
-    const { fetchFn, requests } = fakeServices(services);
-    await expect(restartWebService(KEY, {}, fetchFn)).rejects.toThrow(`${count} web services are named factory-web; set FACTORY_WEB_NAME to the one to restart`);
-    expect(requests.filter((r) => r.method === "POST")).toEqual([]);
-  });
-
-  test("a refused restart throws with the status", async () => {
-    const { fetchFn } = fakeServices([{ id: "srv-web", name: "factory-web" }], 404);
-    await expect(restartWebService(KEY, {}, fetchFn)).rejects.toThrow("POST /v1/services/srv-web/restart returned 404");
-  });
+test("a failed run is a result, a cancel tells what it found, and a refused call throws its status without the secret", async () => {
+  const { calls, operator } = recorder([
+    { body: { runId: "r" } },
+    { body: { status: "failed", error: "boom" } },
+    { body: { result: "over" } },
+    { status: 401, body: { error: "unauthorized" } },
+  ]);
+  expect(await operator.runTask("runTurn", [])).toEqual({ status: "failed", error: "boom" });
+  expect(calls[0]!.body).toEqual({ task: "runTurn", args: [] });
+  expect(await operator.runs.cancelTaskRun("r")).toBe("over");
+  expect(calls.at(-1)).toMatchObject({ method: "DELETE", url: "https://factory.test/api/ops/tasks?run=r" });
+  const refused = await operator.runs.getTaskRun("r").catch((error: unknown) => error);
+  expect(refused).toMatchObject({ statusCode: 401 });
+  expect((refused as Error).message).not.toContain("ops-secret");
 });

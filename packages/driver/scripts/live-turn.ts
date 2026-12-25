@@ -1,17 +1,16 @@
-import { controlIdOf, type ControlKind, outcomeOf, SandboxGroupId, type SandboxId, SnapshotId, SWEEP, TurnId, turnPrompt } from "@factory/core";
+import { controlIdOf, type ControlKind, GATEWAY_HOST, gatewayKeyOf, outcomeOf, type SandboxId, SnapshotId, SWEEP, TurnId, turnPrompt } from "@factory/core";
 import { type AgentEvent, parseLine } from "@factory/events";
 import { connectPlatform } from "@factory/sandbox";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { type DriverHost, driverHost, type FollowEnd, loadDriverBundle } from "../src/host";
 import { type ControlMessage, FACTORY_ROOT, shellQuote as q, turnPaths } from "../src/protocol";
-import { buildDriver } from "./build";
+import { buildDriver, DIST } from "./build";
 import { fileURLToPath } from "node:url";
 
 const { values: args } = parseArgs({
   options: {
     snapshot: { type: "string" },
-    group: { type: "string" },
     record: { type: "boolean", default: false },
     model: { type: "string", default: "haiku" },
     "steer-after": { type: "string", multiple: true, default: [] },
@@ -32,16 +31,15 @@ const planned: PlannedControl[] = [
 ];
 const controlled = planned.length > 0 || args["kill-after-steer"];
 if (args["kill-after-steer"] && !planned.some((c) => c.kind === "steer")) throw new Error("--kill-after-steer needs a --steer-after");
-const llmUrl = process.env.FACTORY_LLM_URL;
-const llmToken = process.env.FACTORY_LLM_TOKEN;
-if (!llmUrl || !llmToken || !args.snapshot || !args.group) {
+const gatewayKey = gatewayKeyOf(process.env);
+if (!gatewayKey) {
   throw new Error(
-    "usage: FACTORY_LLM_URL=https://…/api/llm FACTORY_LLM_TOKEN=sft1.… bun live-turn.ts --snapshot <id> --group <id> [--record] [--model haiku]\n" +
+    "usage: AI_GATEWAY_API_KEY=… pnpm exec tsx packages/driver/scripts/live-turn.ts [--snapshot <id>] [--record] [--model haiku]\n" +
       "  [--steer-after <seq>]… [--cancel-after <seq>] [--kill-after-steer] [--json <path>]: one controlled turn instead of the Phase 1 checks\n" +
-      "The sandbox reaches the model only through a factory proxy; the token must be one that proxy admits.",
+      "The sandbox reaches the model only through AI Gateway, and the platform's firewall adds the key.",
   );
 }
-const llm = { harness: "claude" as const, auth: { kind: "proxy" as const, base_url: llmUrl, token: llmToken } };
+const llm = { harness: "claude" as const, auth: { kind: "gateway" as const } };
 
 const t0 = Date.now();
 const clock = () => `${((Date.now() - t0) / 1000).toFixed(1).padStart(6)}s`;
@@ -57,7 +55,7 @@ const WORKSPACE = "/workspace/demo";
 
 const sandboxes = await connectPlatform(process.env, "live-turn.ts").sandboxes();
 await buildDriver();
-const bundle = loadDriverBundle();
+const bundle = loadDriverBundle(DIST);
 log("bundle", { sha12: bundle.sha12, driverBytes: bundle.driver.length, reportMcpBytes: bundle.reportMcp.length });
 
 type Collected = { raw: string; seq: number; event: AgentEvent };
@@ -230,10 +228,8 @@ let createdAt = 0;
 try {
   const created = await sandboxes.create({
     name: `fx-live-turn-${Date.now().toString(36)}`,
-    groupId: SandboxGroupId.parse(args.group),
-    source: { kind: "snapshot", snapshotId: SnapshotId.parse(args.snapshot) },
-    networkPolicy: { type: "allow-list", hosts: [new URL(llmUrl).hostname] },
-    idleTimeoutSeconds: 300,
+    source: args.snapshot ? { kind: "snapshot", snapshotId: SnapshotId.parse(args.snapshot) } : { kind: "image" },
+    networkPolicy: { type: "allow-list", hosts: [GATEWAY_HOST], headers: { [GATEWAY_HOST]: { authorization: `Bearer ${gatewayKey}` } } },
     timeoutSeconds: SANDBOX_TIMEOUT_SECONDS,
   });
   sandboxId = created.id;

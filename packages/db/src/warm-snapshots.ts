@@ -3,7 +3,6 @@ import {
   type Recipe,
   type RecipeHash,
   type RepoFullName,
-  type SandboxGroupId,
   type SandboxId,
   type SnapshotBuildStatus,
   type SnapshotId,
@@ -17,7 +16,6 @@ import {
 import { and, desc, eq, inArray, isNotNull, isNull, ne, sql } from "drizzle-orm";
 import type { PgUpdateSetSource } from "drizzle-orm/pg-core";
 import { createHash, randomUUID } from "node:crypto";
-import { type BaseSnapshotBuild, LeaseLost } from "./base-snapshots";
 import type { Queryable } from "./pool";
 import { recipes, repoRecipes, repos, warmSnapshots } from "./schema";
 
@@ -67,7 +65,6 @@ interface BuildBase {
   provisionHash: ProvisionHash;
   mainSha: string;
   sandboxId: SandboxId | null;
-  sandboxGroupId: SandboxGroupId;
   startedAt: Date;
 }
 
@@ -92,7 +89,6 @@ function toBuild(row: Row): WarmSnapshotBuild {
     provisionHash: row.provisionHash,
     mainSha: row.mainSha,
     sandboxId: row.sandboxId,
-    sandboxGroupId: row.sandboxGroupId,
     startedAt: row.startedAt,
   };
   switch (row.status) {
@@ -121,29 +117,27 @@ export async function getWarmSnapshotBuild(db: Queryable, id: WarmSnapshotBuildI
   return row ? toBuild(row) : null;
 }
 
-/** A build's identity: the repo, what the snapshot holds, and the group the platform restores it in. */
+/** A build's identity: the repo and what the snapshot holds. */
 export interface WarmBuildScope {
   repo: RepoFullName;
   warmKey: WarmKey;
-  groupId: SandboxGroupId;
 }
 
 export async function readyWarmSnapshotForKey(db: Queryable, scope: WarmBuildScope): Promise<ReadyWarmSnapshot | null> {
   const [row] = await db
     .select()
     .from(warmSnapshots)
-    .where(and(eq(warmSnapshots.repo, scope.repo), eq(warmSnapshots.warmKey, scope.warmKey), eq(warmSnapshots.sandboxGroupId, scope.groupId), eq(warmSnapshots.status, "ready")))
+    .where(and(eq(warmSnapshots.repo, scope.repo), eq(warmSnapshots.warmKey, scope.warmKey), eq(warmSnapshots.status, "ready")))
     .orderBy(desc(warmSnapshots.finishedAt))
     .limit(1);
   return asReady(row);
 }
 
-/** What a job sandbox may start from: the newest ready warm snapshot of the attempt's pinned recipe on the current base. */
+/** What a job sandbox may start from: the newest ready warm snapshot of the attempt's pinned recipe on the current agent image. */
 export interface WarmUse {
   repo: RepoFullName;
   recipeHash: RecipeHash;
   provisionHash: ProvisionHash;
-  groupId: SandboxGroupId;
 }
 
 /**
@@ -159,7 +153,6 @@ export async function readyWarmSnapshot(db: Queryable, use: WarmUse): Promise<Re
         eq(warmSnapshots.repo, use.repo),
         eq(warmSnapshots.recipeHash, use.recipeHash),
         eq(warmSnapshots.provisionHash, use.provisionHash),
-        eq(warmSnapshots.sandboxGroupId, use.groupId),
         eq(warmSnapshots.status, "ready"),
       ),
     )
@@ -174,41 +167,44 @@ export async function warmSnapshotStatuses(db: Queryable, scope: WarmBuildScope)
   const rows = await db
     .select({ status: warmSnapshots.status })
     .from(warmSnapshots)
-    .where(and(eq(warmSnapshots.repo, scope.repo), eq(warmSnapshots.warmKey, scope.warmKey), eq(warmSnapshots.sandboxGroupId, scope.groupId)))
+    .where(and(eq(warmSnapshots.repo, scope.repo), eq(warmSnapshots.warmKey, scope.warmKey)))
     .orderBy(...newestFirst);
   return rows.map((row) => row.status);
 }
-
-/** The base the dashboard takes jobs to start from, as the base snapshot card does: the newest base snapshot build's. */
-export type CurrentBase = Pick<BaseSnapshotBuild, "provisionHash" | "sandboxGroupId">;
 
 /** What /repos shows for a repo: its newest build, and the ready snapshot jobs start from when that is another row. */
 export interface WarmSnapshotOverview {
   repo: RepoFullName;
   newest: WarmSnapshotBuild;
-  /** The newest ready snapshot on the current base, which jobs start from. */
+  /** The newest ready snapshot on the current agent image, which jobs start from. */
   ready: ReadyWarmSnapshot | null;
-  /** With none ready on the current base, the newest ready one built on another base, which jobs never start from. */
+  /** With none ready on the current image, the newest ready one built on another image, which jobs never start from. */
   stale: ReadyWarmSnapshot | null;
   /** What /repos and /health both show for the repo. */
   state: WarmSnapshotState;
 }
 
-export async function warmSnapshotOverviews(db: Queryable, base: CurrentBase | null): Promise<WarmSnapshotOverview[]> {
-  const onBase = (row: Row) => row.provisionHash === base?.provisionHash && row.sandboxGroupId === base.sandboxGroupId;
-  const onBaseFirst = base?.sandboxGroupId ? [desc(sql`${warmSnapshots.provisionHash} = ${base.provisionHash} and ${warmSnapshots.sandboxGroupId} = ${base.sandboxGroupId}`)] : [];
+export async function warmSnapshotOverviews(db: Queryable, image: ProvisionHash | null): Promise<WarmSnapshotOverview[]> {
+  const onImage = (row: Row) => row.provisionHash === image;
+  const onImageFirst = image ? [desc(sql`${warmSnapshots.provisionHash} = ${image}`)] : [];
   const newest = await db.selectDistinctOn([warmSnapshots.repo]).from(warmSnapshots).orderBy(warmSnapshots.repo, ...newestFirst);
   const ready = await db
     .selectDistinctOn([warmSnapshots.repo])
     .from(warmSnapshots)
     .where(eq(warmSnapshots.status, "ready"))
-    .orderBy(warmSnapshots.repo, ...onBaseFirst, desc(warmSnapshots.finishedAt));
+    .orderBy(warmSnapshots.repo, ...onImageFirst, desc(warmSnapshots.finishedAt));
   return newest.map((row) => {
     const shown = ready.find((r) => r.repo === row.repo);
-    const onCurrent = shown && onBase(shown) ? asReady(shown) : null;
-    const stale = shown && !onBase(shown) ? asReady(shown) : null;
+    const onCurrent = shown && onImage(shown) ? asReady(shown) : null;
+    const stale = shown && !onImage(shown) ? asReady(shown) : null;
     return { repo: row.repo, newest: toBuild(row), ready: onCurrent, stale, state: warmSnapshotState({ newest: row.status, ready: onCurrent !== null, stale: stale !== null }) };
   });
+}
+
+export class LeaseLost extends Error {
+  constructor(readonly id: string) {
+    super(`snapshot build ${id} lost its lease`);
+  }
 }
 
 export interface WarmBuildLease {
@@ -221,38 +217,38 @@ export type WarmBuildClaim =
   | { kind: "busy"; build: Extract<WarmSnapshotBuild, { status: "building" }> }
   | { kind: "settled" };
 
-/** What a claimed build records about itself; the key's other inputs are the base and the group. */
+/** What a claimed build records about itself; the key's other input is the agent image. */
 export interface WarmBuildPlan extends WarmBuildScope {
   recipeHash: RecipeHash;
   provisionHash: ProvisionHash;
   mainSha: string;
 }
 
-const buildingFor = (repo: RepoFullName, groupId: SandboxGroupId) => and(eq(warmSnapshots.repo, repo), eq(warmSnapshots.sandboxGroupId, groupId), eq(warmSnapshots.status, "building"));
+const buildingFor = (repo: RepoFullName) => and(eq(warmSnapshots.repo, repo), eq(warmSnapshots.status, "building"));
 
 /**
- * Takes the repo's one building slot in the group, unless the key already has a ready row; `rebuild` builds again over it.
- * A run that finds its own lease adopts it, as a retried base build does.
+ * Takes the repo's one building slot, unless the key already has a ready row; `rebuild` builds again over it.
+ * A run that finds its own lease adopts it.
  */
 export async function claimWarmSnapshotBuild(db: Queryable, plan: WarmBuildPlan, owner: string, { rebuild }: { rebuild: boolean }): Promise<WarmBuildClaim> {
   const id = WarmSnapshotBuildId.parse(`warm_${randomUUID()}`);
-  const { repo, warmKey, groupId } = plan;
-  const readyExists = sql`exists (select 1 from warm_snapshots where repo = ${repo} and warm_key = ${warmKey} and sandbox_group_id = ${groupId} and status = 'ready')`;
+  const { repo, warmKey } = plan;
+  const readyExists = sql`exists (select 1 from warm_snapshots where repo = ${repo} and warm_key = ${warmKey} and status = 'ready')`;
   const inserted = await db.transaction(async (tx) => {
     const { rows } = await tx.execute(sql`
-      insert into warm_snapshots (id, repo, warm_key, recipe_hash, provision_hash, main_sha, sandbox_group_id, lease_owner, heartbeat_at)
-      select ${id}, ${repo}, ${warmKey}, ${plan.recipeHash}, ${plan.provisionHash}, ${plan.mainSha}, ${groupId}, ${owner}, now()
+      insert into warm_snapshots (id, repo, warm_key, recipe_hash, provision_hash, main_sha, lease_owner, heartbeat_at)
+      select ${id}, ${repo}, ${warmKey}, ${plan.recipeHash}, ${plan.provisionHash}, ${plan.mainSha}, ${owner}, now()
       where ${rebuild} or not ${readyExists}
-      on conflict (repo, sandbox_group_id) where status = 'building' do nothing
+      on conflict (repo) where status = 'building' do nothing
       returning id`);
     if (rows.length === 0) return false;
     if (rebuild) return true;
-    // As for a base build: a key that turned ready while this insert waited is only visible to a new statement.
+    // A key that turned ready while this insert waited is only visible to a new statement.
     const { rows: raced } = await tx.execute(sql`delete from warm_snapshots where id = ${id} and ${readyExists} returning id`);
     return raced.length === 0;
   });
   if (inserted) return { kind: "claimed", lease: { id, owner }, adopted: false };
-  const [held] = await db.select().from(warmSnapshots).where(buildingFor(repo, groupId));
+  const [held] = await db.select().from(warmSnapshots).where(buildingFor(repo));
   const build = held ? toBuild(held) : null;
   if (build?.status !== "building") return { kind: "settled" };
   if (build.leaseOwner === owner) {
@@ -272,11 +268,11 @@ export async function heartbeatWarmSnapshotBuild(db: Queryable, lease: WarmBuild
 const abandoned = (staleMs: number) => ({ status: "failed" as const, error: `abandoned stale: no heartbeat for ${staleMs} ms`, finishedAt: sql`now()` });
 const staleSince = (staleMs: number) => sql`${warmSnapshots.heartbeatAt} < now() - make_interval(secs => ${staleMs / 1_000})`;
 
-export async function abandonStaleWarmSnapshotBuild(db: Queryable, repo: RepoFullName, groupId: SandboxGroupId, staleMs: number): Promise<WarmSnapshotBuild | null> {
+export async function abandonStaleWarmSnapshotBuild(db: Queryable, repo: RepoFullName, staleMs: number): Promise<WarmSnapshotBuild | null> {
   const [row] = await db
     .update(warmSnapshots)
     .set(abandoned(staleMs))
-    .where(and(buildingFor(repo, groupId), staleSince(staleMs)))
+    .where(and(buildingFor(repo), staleSince(staleMs)))
     .returning();
   return row ? toBuild(row) : null;
 }
@@ -306,12 +302,6 @@ export async function markWarmSnapshotReady(db: Queryable, lease: WarmBuildLease
   return build;
 }
 
-/** Deletes a building row whose build never had a base to start from, so it does not count as a failure of the key. */
-export async function releaseWarmSnapshotBuild(db: Queryable, lease: WarmBuildLease): Promise<void> {
-  const rows = await db.delete(warmSnapshots).where(leased(lease)).returning({ id: warmSnapshots.id });
-  if (rows.length === 0) throw new LeaseLost(lease.id);
-}
-
 export async function markWarmSnapshotFailed(db: Queryable, lease: WarmBuildLease, error: string): Promise<void> {
   await writeLeased(db, lease, { status: "failed", error: error.slice(0, ERROR_MAX), finishedAt: sql`now()` });
 }
@@ -330,12 +320,11 @@ export async function retireWarmSnapshot(db: Queryable, id: WarmSnapshotBuildId)
 export interface UndeletedWarmSnapshot {
   id: WarmSnapshotBuildId;
   snapshotId: SnapshotId;
-  groupId: SandboxGroupId;
 }
 
-const undeleted = { id: warmSnapshots.id, snapshotId: warmSnapshots.snapshotId, groupId: warmSnapshots.sandboxGroupId };
-const asUndeleted = (rows: { id: WarmSnapshotBuildId; snapshotId: SnapshotId | null; groupId: SandboxGroupId }[]): UndeletedWarmSnapshot[] =>
-  rows.flatMap((row) => (row.snapshotId ? [{ id: row.id, snapshotId: row.snapshotId, groupId: row.groupId }] : []));
+const undeleted = { id: warmSnapshots.id, snapshotId: warmSnapshots.snapshotId };
+const asUndeleted = (rows: { id: WarmSnapshotBuildId; snapshotId: SnapshotId | null }[]): UndeletedWarmSnapshot[] =>
+  rows.flatMap((row) => (row.snapshotId ? [{ id: row.id, snapshotId: row.snapshotId }] : []));
 
 /** Retires every other ready row of the repo once `kept` is ready, and returns their snapshots for deletion. */
 export async function retireOtherWarmSnapshots(db: Queryable, kept: ReadyWarmSnapshot): Promise<UndeletedWarmSnapshot[]> {

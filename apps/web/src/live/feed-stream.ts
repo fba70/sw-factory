@@ -10,7 +10,10 @@ export interface FeedTiming {
   maxLifetimeMs: number;
 }
 
-export const FEED_TIMING: FeedTiming = { pollMs: 5_000, rereadAfterWakeMs: [250, 500, 1_000], keepaliveMs: 15_000, retryMs: 2_000, ownerCheckMs: 15_000, maxLifetimeMs: 30 * 60_000 };
+/** A stream ends itself before its function call would be cut off (maxDuration on the stream routes); the browser connects again at once. */
+export const LIVE_STREAM_MS = 12 * 60_000;
+
+export const FEED_TIMING: FeedTiming = { pollMs: 5_000, rereadAfterWakeMs: [250, 500, 1_000], keepaliveMs: 15_000, retryMs: 2_000, ownerCheckMs: 15_000, maxLifetimeMs: LIVE_STREAM_MS };
 export const FEED_PAGE = 500;
 
 export interface FeedSource {

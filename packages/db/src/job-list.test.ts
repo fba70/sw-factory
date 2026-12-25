@@ -1,4 +1,4 @@
-import { attentionOf, awakeSeconds, type HarnessId, type JobId, newestClaimFirst, snapshotSaw, RepoFullName, SandboxId, SnapshotId } from "@factory/core";
+import { attentionOf, awakeSeconds, type HarnessId, type JobId, newestClaimFirst, snapshotSaw, RepoFullName, SANDBOX_BILLING, SandboxId, SnapshotId } from "@factory/core";
 import type { ParsedLine } from "@factory/events";
 import { describeDb, freshDatabase, NO_LIMIT, started, type TestDatabase } from "@factory/testing";
 import { afterAll, beforeAll, describe, expect, test } from "@factory/testing/test";
@@ -18,6 +18,7 @@ import { loadTurnProgress, recordTurnFact, type TurnFact } from "./turns";
 const web = RepoFullName.parse("acme/web");
 const api = RepoFullName.parse("acme/api");
 const HOUR = 3_600_000;
+const TAIL_SECONDS = SANDBOX_BILLING.idleTailMs / 1000;
 
 describeDb("the jobs list and the spend summary", () => {
   let database: TestDatabase;
@@ -42,8 +43,8 @@ describeDb("the jobs list and the spend summary", () => {
   async function run(job: Awaited<ReturnType<typeof claim>>, line: ParsedLine, costUsd: number | null) {
     const sandboxId = SandboxId.parse(`sbx-${job.turn.slice(-8)}`);
     const facts: TurnFact[] = [
-      { kind: "sandbox_attached", name: `fx-${job.turn.slice(-6)}`, sandboxId, snapshotId: SnapshotId.parse("snp-list1"), credential: "proxy" },
-      { kind: "turn_started", runId: `trn-${job.turn.slice(-6)}`, sandboxId, deadline: new Date(Date.now() + HOUR), credential: "proxy" },
+      { kind: "sandbox_attached", name: `fx-${job.turn.slice(-6)}`, sandboxId, snapshotId: SnapshotId.parse("snp-list1"), credential: "gateway" },
+      { kind: "turn_started", runId: `trn-${job.turn.slice(-6)}`, sandboxId, deadline: new Date(Date.now() + HOUR), credential: "gateway" },
     ];
     for (const fact of facts) await recordTurnFact(pg.db, await loadTurnProgress(pg.db, job.turn), fact);
     await pg.db.transaction((tx) => appendTurnLines(tx, { job: job.job, turn: job.turn }, [line]));
@@ -60,7 +61,7 @@ describeDb("the jobs list and the spend summary", () => {
     startedAt = new Date();
     first = await claim("Price the turn", web);
     second = await claim("Count the tokens", api, "codex", "gpt-6.2-sol");
-    third = await claim("Say nothing", api, "cursor");
+    third = await claim("Say nothing", api, "codex");
     fourth = await claim("Never start", web, "claude", "claude-opus-5-5");
     await run(first, finished(1000, 50), 0.3);
     await run(second, finished(2000, 100), null);
@@ -77,13 +78,13 @@ describeDb("the jobs list and the spend summary", () => {
       const row = rows.find((r) => r.id === first.job)!;
       expect(row).toMatchObject({ title: "Price the turn", repo: web, harness: "claude", model: null, stage: "queued" });
       expect(row.spend.model).toEqual({ usd: 0.3, tokens: { input: 1000, output: 50, cacheRead: 0, cacheWrite: 0 }, unpricedTokens: null, unmeteredTurns: 0 });
-      expect(awakeSeconds(row.spend.awake, Date.now() + HOUR), "attach to turn end, plus the idle tail").toBeGreaterThanOrEqual(900);
+      expect(awakeSeconds(row.spend.awake, Date.now() + HOUR), "attach to turn end, plus the idle tail").toBeGreaterThanOrEqual(TAIL_SECONDS);
       expect(row.lastActivityAt.getTime(), "the turn's end is later than the claim").toBeGreaterThan(row.claimedAt.getTime());
     });
 
     test("each filter narrows the list", async () => {
       expect(await ids({ repo: api })).toEqual([third.job, second.job]);
-      expect(await ids({ harness: "codex" })).toEqual([second.job]);
+      expect(await ids({ harness: "codex" })).toEqual([third.job, second.job]);
       expect(await ids({ model: { kind: "named", model: "claude-opus-5-5" } })).toEqual([fourth.job]);
       expect(await ids({ model: { kind: "default" } }), "the default model is a null model").toEqual([third.job, first.job]);
       expect(await ids({ group: "active" })).toHaveLength(4);
@@ -137,17 +138,16 @@ describeDb("the jobs list and the spend summary", () => {
       const summary = await spendSummary(pg.db, { from: new Date(startedAt.getTime() - HOUR), to: now }, now);
       expect(summary.total.turns, "a turn that never started is not a turn of the period").toBe(3);
       expect(summary.total.model).toEqual({ usd: 0.3, tokens: { input: 3000, output: 150, cacheRead: 0, cacheWrite: 0 }, unpricedTokens: { input: 2000, output: 100, cacheRead: 0, cacheWrite: 0 }, unmeteredTurns: 1 });
-      expect(summary.total.computeSeconds).toBeGreaterThanOrEqual(3 * 900);
-      expect(summary.total.computeSeconds).toBeLessThan(3 * 960);
+      expect(summary.total.computeSeconds).toBeGreaterThanOrEqual(3 * TAIL_SECONDS);
+      expect(summary.total.computeSeconds).toBeLessThan(3 * (TAIL_SECONDS + 60));
       expect(summary.byHarness.map((g) => [g.harness, g.line.turns]).sort(), "their costs are too close to fix the order").toEqual([
         ["claude", 1],
-        ["codex", 1],
-        ["cursor", 1],
+        ["codex", 2],
       ]);
-      expect(summary.byModel.map((g) => [g.harness, g.model])).toEqual([
+      expect(summary.byModel.map((g) => [g.harness, g.model]).sort()).toEqual([
         ["claude", null],
+        ["codex", null],
         ["codex", "gpt-6.2-sol"],
-        ["cursor", null],
       ]);
       expect(summary.byRepo.map((g) => [g.repo, g.line.turns, g.line.model.unmeteredTurns])).toEqual([
         [web, 1, 0],
@@ -349,7 +349,7 @@ describeDb("the spend summary over many jobs", () => {
   test("more jobs than Postgres binds in one statement sum without a list of them", async () => {
     await seed("dashboard:many-", 70_000, 60 * MIN, 70 * MIN);
     const summary = await spendSummary(pg.db, { from, to }, to);
-    expect(summary.total.computeSeconds, "ten minutes of turn and the idle tail, for every job").toBe(70_000 * 25 * 60);
+    expect(summary.total.computeSeconds, "ten minutes of turn and the idle tail, for every job").toBe(70_000 * (600 + TAIL_SECONDS));
   }, 60_000);
 
   test("a span that began before the period and ended after it counts the whole period, and work far outside counts nothing", async () => {

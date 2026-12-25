@@ -2,9 +2,9 @@ import { z } from "zod";
 import { POLL_EVERY_MINUTES } from "./dispatch";
 
 /** Which UTC minutes run reconcile's periodic steps. The cron tick names its minute, so both sides agree on it. */
-export const RECONCILE_CADENCE = { sweepEveryMinutes: 10, pruneEveryMinutes: 60, retentionMinute: 2, pollEveryMinutes: POLL_EVERY_MINUTES } as const;
+export const RECONCILE_CADENCE = { sweepEveryMinutes: 10, retentionMinute: 2, pollEveryMinutes: POLL_EVERY_MINUTES } as const;
 
-export const PERIODIC_STEPS = ["sweep", "prune", "poll", "retention"] as const;
+export const PERIODIC_STEPS = ["sweep", "poll", "retention"] as const;
 export type PeriodicStep = (typeof PERIODIC_STEPS)[number];
 
 const every = (at: Date, minutes: number, offset = 0) => Math.floor(at.getTime() / 60_000) % minutes === offset;
@@ -12,7 +12,6 @@ const every = (at: Date, minutes: number, offset = 0) => Math.floor(at.getTime()
 export function periodicSteps(at: Date): Record<PeriodicStep, boolean> {
   return {
     sweep: every(at, RECONCILE_CADENCE.sweepEveryMinutes),
-    prune: every(at, RECONCILE_CADENCE.pruneEveryMinutes),
     poll: every(at, RECONCILE_CADENCE.pollEveryMinutes),
     retention: every(at, 60, RECONCILE_CADENCE.retentionMinute),
   };

@@ -135,7 +135,7 @@ async function execOnce(api: LensSandbox, slot: LensSlot, command: string, wallM
   let stderr = "";
   for (let attempt = 0; ; attempt++) {
     try {
-      const stream = await api.exec(slot.sandboxId, command, undefined, deadline);
+      const stream = await api.exec(slot.sandboxId, command, { signal: deadline, killAfterMs: wallMs + 5_000 });
       for await (const raw of stream) {
         const event = raw as { type?: string; stream?: string; data?: string; exit_code?: number };
         if (event.type === "exit") return { kind: "exit", code: event.exit_code ?? -1, stdout, stderr };

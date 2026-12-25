@@ -1,6 +1,6 @@
 # Conventions
 
-Status: living reference. Last verified against the code on 2026-12-07.
+Status: living reference. Last verified against the code on 2026-12-25.
 
 This page lists the rules that the code alone does not make obvious. A rule marked "enforced by" fails a command when you break it. Every other rule is a judgment call that review catches. For how the system works, read [architecture.md](architecture.md). For the words, read [glossary.md](glossary.md).
 
@@ -20,7 +20,7 @@ The Postgres suites need a server. They use `TEST_DATABASE_URL`, or `DATABASE_UR
 - The runner migrates one template database per run, and each suite copies it. It also drops test databases older than 3 hours, which a killed run leaves behind.
 - Files run in parallel, but a file that calls `readJob` or `readJobFeed` runs after the others and alone. A reader of the event log waits for every older transaction on the server, in any database, so parallel files would delay it.
 - `SKIP_DB_TESTS=1` skips every `describeDb` suite. Without it, a missing server fails them.
-- `describeContained` marks suites that need Linux and root. They are skipped until they run in a Vercel Sandbox.
+- `VERCEL_LIVE_TESTS=1` runs the suites that need a real Vercel Sandbox, which costs money. Without it they are skipped. They are `packages/sandbox/src/vercel.live.test.ts` and the driver suites under `describeLive`, which start one sandbox per file (`packages/driver/src/testing/live-machine.ts`). They need `FACTORY_SANDBOX_IMAGE` and, outside a Vercel deployment, `VERCEL_TOKEN`, `VERCEL_TEAM_ID` and `VERCEL_PROJECT_ID`.
 
 The runner loads `tests/hermetic-git.ts` before every test file. Git exports `GIT_DIR`, `GIT_WORK_TREE` and similar variables to hooks and to `rebase --exec` children. If a test inherited them, its own git calls would write into this checkout. The preload deletes them.
 
@@ -37,7 +37,10 @@ The runner loads `tests/hermetic-git.ts` before every test file. Git exports `GI
 | No `append`, `appendTurnLines`, `recordTurnFact` or `moveStage`. The web app writes events only through `claimJob`, `dispatchTurn` and `reviveTurn`. | `apps/web/src` | `webImports` |
 | No `unseal` or `unsealConnection`. | `apps/web/src` | `webImports` |
 | From `@factory/driver`, only `@factory/driver/lens`. | `apps/web/src` | `webImports` |
-| `@factory/sandbox` only in `apps/web/src/services.ts`, and never `SandboxClient`, `connectPlatform` or `connectOperator` there. It takes its Lens and task starter from `connectDashboardPlatform`. | `apps/web/src` | `webImports` |
+| `@factory/sandbox` only in `apps/web/src/services.ts`, and never `SandboxClient`, `connectPlatform` or `connectOperator` there. It builds its Lens on `connectDashboardPlatform`. | `apps/web/src` | `webImports` |
+| `@factory/pipeline` and `workflow/api` only in `apps/web/src/pipeline`. | `apps/web/src` | `webImports` |
+| `apps/web/src/pipeline` only from `apps/web/src/services.ts`, the cron route and the ops route. | `apps/web/src` | `webImports` |
+| Start a process only in `apps/web/src/lens/local-lens.ts`. | `apps/web/src` | `webImports` |
 | No relative path into `packages/`. Import by the `@factory` name, so the rules above apply. | `apps/web/src` | `webImports` |
 | No `dangerouslySetInnerHTML`. Untrusted text reaches the page as React text children. | `apps/web/src` | `no-restricted-syntax` |
 | No `getSession` outside `apps/web/src/auth.ts`. Pages call `requirePrincipal()` or `requireCan(action)` from `apps/web/src/principal.ts`. | `apps/web/src` | `no-restricted-syntax` |
@@ -49,19 +52,19 @@ Test files in apps/web are exempt from the web rules.
 
 These rules are judgment. No lint enforces them.
 
-- A logic function takes a deps object instead of importing its clients. `startJob` in `apps/web/src/jobs/start-job.ts` takes `StartJobDeps`. The Workflow reactor takes `JobDeps` from `apps/workflows/src/job/deps.ts`, including `clock` and `sleep`.
-- Read the environment at the edge. `apps/web/src/services.ts` is the web app's composition root. It reads `process.env` and builds the database, the task starter and the Lens. `apps/workflows/src/services.ts` does the same for Workflow tasks.
+- A logic function takes a deps object instead of importing its clients. `startJob` in `apps/web/src/jobs/start-job.ts` takes `StartJobDeps`. The reactor takes `JobDeps` from `packages/pipeline/src/job/deps.ts`, including `clock` and `sleep`.
+- Read the environment at the edge. `apps/web/src/services.ts` is the web app's composition root. It reads `process.env` and builds the database, the task starter and the Lens. `packages/pipeline/src/services.ts` does the same for pipeline tasks.
 - Return a refusal as a typed value. Do not throw it. `retryPr` in `apps/web/src/jobs/retry-pr.ts` returns `{ kind: "refused"; reason }`. `apps/web/src/jobs/refusals.ts` maps each refusal code to the sentence the user reads.
 - A server action returns `ActionState`, which is `{ error: string | null }` in `apps/web/src/jobs/actions.ts`. It calls `redirect` on success.
 - Parse input at a boundary with a zod schema's `safeParse`. Every server action in `apps/web/src/jobs/actions.ts` parses its form data this way.
 - Use the branded ids from `packages/core/src/ids.ts`, such as `JobId` and `SandboxId`, instead of bare strings.
 
-Writes are event-sourced. `append` in `packages/db/src/store.ts` inserts events at the stream's next version. An event with an `idempotencyKey` that already exists is not written again, and the call returns the stored row. Projections such as `jobs` and `turns` are folds over the log, updated in the same transaction, and `db:rebuild` replays them. A job's stage changes only through `moveStage` in `packages/db/src/stage.ts`, which calls `decideStage` from core. The web app writes only through `claimJob`, `dispatchTurn`, `reviveTurn` and the intent functions such as `submitIntent`. Workflow tasks in `apps/workflows` do every other write. See section 4 of [architecture.md](architecture.md) for the full model.
+Writes are event-sourced. `append` in `packages/db/src/store.ts` inserts events at the stream's next version. An event with an `idempotencyKey` that already exists is not written again, and the call returns the stored row. Projections such as `jobs` and `turns` are folds over the log, updated in the same transaction, and `db:rebuild` replays them. A job's stage changes only through `moveStage` in `packages/db/src/stage.ts`, which calls `decideStage` from core. The web app writes only through `claimJob`, `dispatchTurn`, `reviveTurn` and the intent functions such as `submitIntent`. Tasks in `packages/pipeline` do every other write. See section 4 of [architecture.md](architecture.md) for the full model.
 
 ## Test against fakes, next to the code
 
 - A test file sits next to its source as `name.test.ts` and imports `test`, `expect` and the hooks from `@factory/testing/test`, a thin layer over Node's own test runner.
-- Use the fakes in `packages/testing/src` instead of module mocks. `FakeSandboxApi` and `LocalSandboxApi` stand in for Render Sandbox. `FakeGitHub` stands in for the GitHub API and its webhooks. `GitHttpRepo` serves a real git remote. `FAKE_ACP_AGENT` is a scripted ACP agent. `stallProxy` reproduces a peer that goes silent.
+- Use the fakes in `packages/testing/src` instead of module mocks. `FakeSandboxApi` and `LocalSandboxApi` stand in for Vercel Sandbox. `FakeGitHub` stands in for the GitHub API and its webhooks. `GitHttpRepo` serves a real git remote. `FAKE_ACP_AGENT` is a scripted ACP agent. `stallProxy` reproduces a peer that goes silent.
 - Wrap a suite that needs Postgres in `describeDb`. It waits for the shared server outside the test's own 5 s hook budget, and it honors `SKIP_DB_TESTS`. Get a database with `freshDatabase`.
 - Move a stage in a test with `moveStageNow` from `@factory/db/testing`, not `moveStage` with `at: new Date()`. Claims and retries stamp `stage_at` with the database clock, and the database server's clock drifts from the host's, so a host-clock move can be skipped as stale.
 - The one place that uses `mock.module` is the server action tests, such as `apps/web/src/jobs/actions.test.ts`. They replace the owner gate and the services module because a server action has no deps argument.
@@ -78,7 +81,7 @@ Write every version in a `package.json` as an exact version, such as `"14.12.0"`
 
 Never edit a migration that has been applied. Add a new one.
 
-Every migration must be safe on a live database. Web's pre-deploy command applies it while the old code still serves requests and workflow tasks still write.
+Every migration must be safe on a live database. A production build applies it after the app is built, while the old version still serves requests and its pipeline runs still write. A rollback also runs older code on the newer schema.
 
 - Keep migrations additive. Code one deploy older than the schema still runs against it.
 - Build or drop an index on a big table, above all `events`, with `CONCURRENTLY`. A plain `CREATE INDEX` blocks every write to the table for the whole build. Drizzle Kit never writes `CONCURRENTLY`, so edit the generated SQL by hand. This is the one edit allowed in `packages/db/drizzle/`. Keep the snapshot as Drizzle Kit wrote it. `migrate` runs a migration that contains `CONCURRENTLY` outside a transaction, one statement per `--> statement-breakpoint`, so put only index statements in it.
@@ -99,7 +102,7 @@ The other database scripts run `packages/db/src/cli.ts` and need `DATABASE_URL_U
 
 | Command | What it does |
 |---|---|
-| `pnpm run db:migrate` | Applies pending migrations. Web's pre-deploy command runs it once per deploy. Workflow tasks only check the schema version and never migrate. |
+| `pnpm run db:migrate` | Applies pending migrations. A production build runs it once (`scripts/build-vercel.mjs`). Pipeline tasks only check the schema version and never migrate. |
 | `pnpm run db:rebuild` | Truncates the projections and replays them from the event log. |
 | `pnpm run db:rebuild --check` | Replays into temporary tables, compares `jobs`, `attempts`, `turns` and `members`, prints the differences as JSON, and exits 1 if any table differs. It writes no stored table. |
 | `pnpm run db:reseal` | Re-encrypts the GitHub App secrets and the connection secrets under `FACTORY_ENCRYPTION_KEY`. Run it after a key rotation, while `FACTORY_ENCRYPTION_KEY_PREVIOUS` still holds the old key. |
@@ -108,7 +111,7 @@ The other database scripts run `packages/db/src/cli.ts` and need `DATABASE_URL_U
 
 | Files | Source |
 |---|---|
-| `apps/web/src/components/ui/` | coss ui components. Add or update them with `bunx shadcn@latest add @coss/<name> --overwrite` from `apps/web`; `components.json` registers `@coss`. `native-select.tsx` is the one shadcn component left, because coss has none. |
+| `apps/web/src/components/ui/` | coss ui components. Add or update them with `pnpm dlx shadcn@latest add @coss/<name> --overwrite` from `apps/web`; `components.json` registers `@coss`. `native-select.tsx` is the one shadcn component left, because coss has none. |
 | `packages/db/drizzle/` | `pnpm run db:generate`. ESLint ignores this folder. |
 | The driver's `dist/` folder | `pnpm run build:driver`. It is gitignored. |
 | `AGENTS.md` and `next-env.d.ts` inside apps/web | `next dev` writes them. Both are gitignored. |
@@ -118,9 +121,9 @@ The other database scripts run `packages/db/src/cli.ts` and need `DATABASE_URL_U
 These patterns live in `apps/web` so every page gets them the same way.
 
 - **A failed request keeps the page and the typed input.** Call a server action from a form through `useFormAction(action, initial, kindError)` in `src/components/kit/use-form-action.ts`, or `fieldError` for a `{ error }` state, and spread its `form` onto the `<form>`. A request that throws (offline, a 500, a redeploy) becomes the form's own error state, shown where the form shows its other errors. It submits through `onSubmit`, so React does not reset the fields afterwards. A form that should empty after success clears its own state. The action is a client function, which a native submit cannot post, so the spread props make the form `inert` until hydration; a submit button outside the form (`form="id"`) must also take `disabled={!ready}`. Use `useFormAction` for every action form, including ones with no typed input. `reachable()` alone is only for a form with its own hydration gate, as Home and Settings have through `useHydrated`. Redirects and `notFound` still navigate.
-- **A refusal points at its field.** An action's error state carries `field`, the input's `name`, when the refusal is about one input. The form spreads `refusalProps(state, name, messageId)` from `src/components/kit/field-refusal.ts` onto that input (`aria-invalid` and `aria-describedby`) and calls `useFocusRefused(formRef, state)`. A dirty settings form calls `useLeaveGuard(dirty)`. A delete that cannot be undone goes through `ConfirmButton` in `src/components/kit/confirm-button.tsx`. A state a workflow task settles in the background re-reads the page with `LiveRefresh` instead of asking the owner to reload.
+- **A refusal points at its field.** An action's error state carries `field`, the input's `name`, when the refusal is about one input. The form spreads `refusalProps(state, name, messageId)` from `src/components/kit/field-refusal.ts` onto that input (`aria-invalid` and `aria-describedby`) and calls `useFocusRefused(formRef, state)`. A dirty settings form calls `useLeaveGuard(dirty)`. A delete that cannot be undone goes through `ConfirmButton` in `src/components/kit/confirm-button.tsx`. A state a pipeline task settles in the background re-reads the page with `LiveRefresh` instead of asking the owner to reload.
 - **A page that fails to render keeps the shell.** `app/(dashboard)/error.tsx` renders `ErrorState` inside `Page`, so the sidebar and live status stay and Try again re-fetches the page. `app/error.tsx` covers sign-in, and `app/global-error.tsx` covers the root layout. There is no `loading.tsx`: its Suspense boundary commits a 200 before a page can call `notFound()`, so pages a role cannot open would stop answering 404. A slow navigation shows instead as an accent line under the sidebar link (`NavPending`, from `useLinkStatus`), after 250 ms.
-- **Every page has its own tab title.** Export `metadata = pageTitle("Members", "Settings")` from `src/lib/page-title.ts`, most specific part first. The root layout's template adds "Marshal Factory". A title from data uses `generateMetadata`, which authorizes first like the page. A client that must change the title live sets `document.title = documentTitle(...)`, as `InboxTitle` does.
+- **Every page has its own tab title.** Export `metadata = pageTitle("Members", "Settings")` from `src/lib/page-title.ts`, most specific part first. The root layout's template adds "SW FACTORY". A title from data uses `generateMetadata`, which authorizes first like the page. A client that must change the title live sets `document.title = documentTitle(...)`, as `InboxTitle` does.
 - **Focus is visible on every stop.** Use the `focus-ring` utility, or `focus-ring-inset` for a row that touches a clipping edge. Both show 2 px of `--ring` for keyboard focus only. `Page` gives `<main id="content">`, the target of the shell's skip link.
 - **Text holds 4.5:1 in both themes.** `text-muted-foreground` is for meta, and `text-faint-foreground` is the lightest text that still passes on a muted or accent fill. Keep opacity variants such as `text-muted-foreground/60` for icons, separators and placeholders only. Accent text uses `text-primary-text`, because the dark `--primary` fill is tuned for white text on it, not for text on the background.
 - **Motion stops for reduced motion.** `globals.css` stops `animate-spin`, `animate-pulse`, `animate-ping` and `animate-skeleton` under `prefers-reduced-motion`. A motion loop with `repeat: Infinity` must check `useReducedMotion()` itself, because `MotionConfig reducedMotion="user"` only drops transforms.

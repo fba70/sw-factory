@@ -124,7 +124,7 @@ describe("linearIssues.parse", () => {
     const issue = linear.seedIssue({ labels: ["factory"] });
     const reply = linear.commentAs(issue.id, alice, "2");
     expect(parse(linear.commentDelivery(reply))).toEqual({ kind: "answer", ref: { source: "linear", issue: issue.id }, replyId: reply.id, body: "2", at: reply.createdAt, by: { source: "linear", id: alice.id, name: "Alice Example" } });
-    const ours = { ...linear.commentAs(issue.id, linear.viewer, "Marshal Factory has a question"), id: linearCommentId(`note:linear:${issue.id}:q`) };
+    const ours = { ...linear.commentAs(issue.id, linear.viewer, "SW FACTORY has a question"), id: linearCommentId(`note:linear:${issue.id}:q`) };
     expect(parse(linear.commentDelivery(ours))).toEqual({ kind: "ignore", why: "bot" });
     expect(parse(linear.commentDelivery(linear.commentAs(issue.id, linear.addUser("GitHub", { app: true }), "linked a PR")))).toEqual({ kind: "ignore", why: "bot" });
   });

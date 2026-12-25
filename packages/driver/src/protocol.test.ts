@@ -1,5 +1,5 @@
 import { describe, expect, test } from "@factory/testing/test";
-import { TurnId } from "@factory/core";
+import { HARNESS_IDS, TurnId } from "@factory/core";
 import { bundlePaths, DRIVER_PROTOCOL, fingerprintOf, FOLLOW_EXIT, LoginText, rootOfBundle, secretValuesOf, spentAuth, SpentAuth, TurnInput } from "./protocol";
 
 const turn = TurnId.parse("turn_protocol");
@@ -44,12 +44,19 @@ describe("a turn's credential", () => {
     expect(secretValuesOf(input)).toEqual([TOKEN]);
   });
 
+  test("a gateway turn carries no secret, and a key field with it is refused", () => {
+    for (const harness of HARNESS_IDS) {
+      expect(secretValuesOf(TurnInput.parse({ ...base, harness, auth: { kind: "gateway" } })), harness).toEqual([]);
+      expect(TurnInput.safeParse({ ...base, harness, auth: { kind: "gateway", key: "vck_x" } }).success, harness).toBe(false);
+    }
+  });
+
   test("a token of the wrong shape is refused before it reaches the sandbox", () => {
     for (const value of ["sk-ant-api03-abcdefghijklmnopqrstuvwxyz", "sk-ant-oat01-short", `${TOKEN} `]) expect(TurnInput.safeParse({ ...base, harness: "claude", auth: { kind: "oauth_token", value } }).success, value).toBe(false);
   });
 
   test("a harness other than Claude refuses a setup token", () => {
-    for (const harness of ["codex", "cursor", "grok"]) {
+    for (const harness of HARNESS_IDS.filter((id) => id !== "claude")) {
       const parsed = TurnInput.safeParse({ ...base, harness, auth: { kind: "oauth_token", value: TOKEN } });
       expect(parsed.success, harness).toBe(false);
       expect(parsed.error?.issues[0]?.path).toEqual(["auth", "kind"]);

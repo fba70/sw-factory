@@ -1,4 +1,4 @@
-import { can, repoHarness, resolveHarness, setupRemaining, workspaceHarness } from "@factory/core";
+import { can, gatewayKeyOf, repoHarness, resolveHarness, setupRemaining, workspaceHarness } from "@factory/core";
 import { listConnections, listRepos, loadSettings } from "@factory/db";
 import { GitBranchIcon } from "lucide-react";
 import Link from "next/link";
@@ -33,7 +33,7 @@ export default async function Home() {
       <section aria-label="New job" className="flex flex-col">
         {enabled.length > 0 ? (
           <>
-            <NewJobForm submissionId={randomUUID()} email={me.email} repos={enabled} connected={connected} preset={workspaceHarness(settings)} configure={mayChangeSettings} notice={notice} />
+            <NewJobForm submissionId={randomUUID()} email={me.email} repos={enabled} connected={connected} gatewayReady={gatewayKeyOf(process.env) !== null} preset={workspaceHarness(settings)} configure={mayChangeSettings} notice={notice} />
           </>
         ) : (
           <>

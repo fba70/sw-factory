@@ -14,8 +14,8 @@ describe("reconcileDue", () => {
     expect(reconcileDue({ ...QUIET, nextWakeAt: minute(3) }, new Date(minute(3).getTime() + 200))).toEqual(["wake_due"]);
   });
 
-  test("the sweep, prune, poll and retention minutes start reconcile on their cadence", () => {
-    expect(reconcileDue({ ...QUIET, tickAt: minute(-1) }, minute(0))).toEqual(["sweep", "prune", "poll"]);
+  test("the sweep, poll and retention minutes start reconcile on their cadence", () => {
+    expect(reconcileDue({ ...QUIET, tickAt: minute(-1) }, minute(0))).toEqual(["sweep", "poll"]);
     expect(reconcileDue({ ...QUIET, tickAt: minute(4) }, minute(5))).toEqual(["poll"]);
     expect(reconcileDue(QUIET, minute(RECONCILE_CADENCE.retentionMinute))).toEqual(["retention"]);
     const startsInADay = Array.from({ length: 1440 }, (_, m) => reconcileDue({ ...QUIET, tickAt: minute(m - 1) }, minute(m)).length > 0).filter(Boolean).length;
@@ -33,7 +33,7 @@ describe("reconcileDue", () => {
   });
 
   test("periodicSteps names the same minutes reconcile runs its steps on", () => {
-    expect(periodicSteps(minute(0))).toEqual({ sweep: true, prune: true, poll: true, retention: false });
-    expect(periodicSteps(minute(2))).toEqual({ sweep: false, prune: false, poll: false, retention: true });
+    expect(periodicSteps(minute(0))).toEqual({ sweep: true, poll: true, retention: false });
+    expect(periodicSteps(minute(2))).toEqual({ sweep: false, poll: false, retention: true });
   });
 });

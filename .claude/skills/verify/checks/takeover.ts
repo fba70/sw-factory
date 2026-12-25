@@ -1,11 +1,8 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { jobText, repeatedVersions, rows } from "../scripts/db";
-import { openDashboard } from "../scripts/drive";
+import { openDashboard, openInboxItem } from "../scripts/drive";
 import { OWNER_EMAIL } from "../scripts/people";
-import { needsPipeline } from "../scripts/run";
-
-needsPipeline("takeover");
 
 const TURN_BUDGET_MS = 600_000;
 const task = `verify takeover ${new Date().toISOString()}`;
@@ -16,7 +13,6 @@ const { page, note, capture } = dashboard;
 const timeline = page.getByRole("list", { name: "Activity log" });
 const driver = page.getByRole("region", { name: "Driver" });
 const inbox = page.getByRole("region", { name: "Inbox items" });
-const item = inbox.getByRole("listitem").filter({ hasText: task });
 const question = inbox.getByRole("article", { name: task }).getByRole("region", { name: "Question" });
 try {
   await page.goto("/");
@@ -28,7 +24,7 @@ try {
   note({ step: "filed", job });
 
   await page.goto("/inbox");
-  await item.getByRole("button", { name: "Details for" }).click({ timeout: TURN_BUDGET_MS });
+  await openInboxItem(page, task, TURN_BUDGET_MS);
   await question.waitFor();
   note({ step: "turn 1 ended in a question", question: await question.getByRole("paragraph").first().innerText() });
   await capture("01-inbox-question", "main");
@@ -56,7 +52,7 @@ try {
   note({ step: "handed back" });
 
   await page.goto("/inbox");
-  await item.getByRole("button", { name: "Details for" }).click();
+  await openInboxItem(page, task, 30_000);
   await question.getByRole("textbox", { name: "Your answer" }).fill("Continue as before.");
   await inbox.getByRole("button", { name: "Send answer" }).click();
   await page.goto(jobUrl);
